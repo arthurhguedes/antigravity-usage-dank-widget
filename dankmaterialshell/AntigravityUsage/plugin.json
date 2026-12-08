@@ -1,0 +1,16 @@
+{
+    "id": "antigravityUsage",
+    "name": "Uso do Antigravity",
+    "description": "Mostra cotas de 5h e semanal, tokens gastos e custo estimado do Antigravity (AGY)",
+    "version": "1.0.0",
+    "author": "arthurguedes",
+    "type": "widget",
+    "capabilities": ["antigravityUsage"],
+    "component": "./AntigravityUsageWidget.qml",
+    "icon": "auto_awesome",
+    "requires_dms": ">=1.5.0",
+    "permissions": [
+        "settings_read",
+        "settings_write"
+    ]
+}
