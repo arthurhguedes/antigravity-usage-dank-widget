@@ -63,6 +63,20 @@ class TestQmlApp(unittest.TestCase):
                         "recent_tokens": 1200000,
                         "tokens_30d": 48000000,
                         "main_model": "gemini-4-neon-high",
+                        "models_30d": [
+                            {
+                                "model": "gemini-4-neon-high",
+                                "cost_usd": 180.0,
+                                "tokens": 36000000,
+                                "share_pct": 73.3,
+                            },
+                            {
+                                "model": "gemini-4-carbon",
+                                "cost_usd": 65.67,
+                                "tokens": 12000000,
+                                "share_pct": 26.7,
+                            },
+                        ],
                         "limits": [
                             {
                                 "id": "gemini-5h",
@@ -122,17 +136,17 @@ class TestQmlApp(unittest.TestCase):
                 widget.setProperty("loading", False)
                 widget.setProperty("failed", False)
 
-                for tela in ("principal", "plano", "custo", "config", "principal"):
+                for tela in ("visao", "ritmo", "consumo", "config", "visao"):
                     widget.setProperty("tela", tela)
                     for _ in range(15):
                         self.qt_app.processEvents()
 
-                for tema in ("antigravity", "default", "naruto"):
+                for tema in ("antigravity", "default", "nebula"):
                     b.savePluginData("antigravityUsage", "tema", tema)
                     for _ in range(10):
                         self.qt_app.processEvents()
 
-                self.assertEqual(widget.property("textoPill"), "73%/32%")
+                self.assertEqual(widget.property("textoPill"), "73% · 32%")
 
                 conteudo = [
                     f

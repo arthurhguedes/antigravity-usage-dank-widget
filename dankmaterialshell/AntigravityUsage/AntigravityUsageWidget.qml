@@ -16,23 +16,61 @@ PluginComponent {
     property bool loading: true
     property bool failed: false
 
-    // Tela visivel no popout: "principal", "plano", "custo" ou "config".
-    property string tela: "principal"
+    // Aba ativa: "visao" | "ritmo" | "consumo" | "config"
+    property string tela: "visao"
+    // Grupo exibido nos aneis principais: "gemini" | "third_party"
+    property string grupoAtivo: "gemini"
 
-    // Instante do ultimo fetch bem-sucedido e relogio que avanca sozinho para
-    // envelhecer o "Atualizado ha N min" sem depender de novo fetch.
     property double atualizadoTs: 0
     property double tick: Date.now()
 
     readonly property var conta: root.stats.account || ({})
     readonly property var limites: root.stats.limits || []
     readonly property var serieDiaria: root.stats.daily || []
+    readonly property var modelos30d: root.stats.models_30d || []
 
     readonly property bool dadoStale: !!root.stats.live_stale
     readonly property int idadeDado: root.stats.live_age_seconds || 0
 
-    // Todas as barras conhecidas pela CLI `agy usage --json`.
     readonly property var barras: root.limites
+
+    // Sempre monta exatamente 30 slots diarios terminando no ultimo dia com
+    // dado (ou hoje), evitando que 1 unico dia vire um bloco solido gigante.
+    readonly property var linhaTempo30d: {
+        const mapa = {};
+        let ultimoIso = "";
+        for (let i = 0; i < root.serieDiaria.length; i++) {
+            const d = root.serieDiaria[i];
+            if (d && d.date) {
+                mapa[d.date] = d;
+                if (d.date > ultimoIso)
+                    ultimoIso = d.date;
+            }
+        }
+        let fim = new Date();
+        if (ultimoIso) {
+            const p = ultimoIso.split("-");
+            if (p.length === 3)
+                fim = new Date(parseInt(p[0], 10), parseInt(p[1], 10) - 1, parseInt(p[2], 10), 12, 0, 0);
+        }
+        const saida = [];
+        for (let offset = 29; offset >= 0; offset--) {
+            const dt = new Date(fim.getTime() - offset * 86400000);
+            const iso = Qt.formatDate(dt, "yyyy-MM-dd");
+            const real = mapa[iso];
+            if (real) {
+                saida.push(real);
+            } else {
+                saida.push({
+                    date: iso,
+                    cost_usd: 0,
+                    tokens: 0,
+                    by_model: {}
+                });
+            }
+        }
+        return saida;
+    }
 
     readonly property bool temTerceirosAtivo: {
         for (let i = 0; i < root.barras.length; i++) {
@@ -43,19 +81,15 @@ PluginComponent {
         return false;
     }
 
-    // Barras exibidas no cartao principal: Gemini sempre; Claude/GPT quando
-    // houver uso ativo ou quando o usuario escolher "Todos" em configuracoes.
-    readonly property var barrasVisiveis: {
-        const saida = [];
-        for (let i = 0; i < root.barras.length; i++) {
-            const b = root.barras[i];
-            if (b.group !== "third_party" || root.mostrarTodosGrupos || root.temTerceirosAtivo)
-                saida.push(b);
-        }
-        return saida;
+    readonly property var limiteSessaoGrupo: {
+        const k = root.grupoAtivo === "third_party" ? "third_party_session" : "session";
+        return root.limitePorKind(k);
     }
 
-    readonly property bool mostrarPrefixoGrupo: root.mostrarTodosGrupos || root.temTerceirosAtivo
+    readonly property var limiteSemanalGrupo: {
+        const k = root.grupoAtivo === "third_party" ? "third_party_weekly" : "weekly_all";
+        return root.limitePorKind(k);
+    }
 
     function limitePorKind(kind) {
         for (let i = 0; i < root.barras.length; i++)
@@ -70,16 +104,15 @@ PluginComponent {
             maior = Math.max(maior, root.barras[i].utilization || 0);
         return maior;
     }
-    readonly property color corPrincipal: root.corPara(root.pctPrincipal)
+    readonly property color corPrincipal: root.corPara(root.pctPrincipal, root.corAcento)
 
     // ------------------------------------------------------ configuracoes
 
     readonly property string tema: (root.pluginData && root.pluginData.tema) || "antigravity"
-    readonly property bool temaNaruto: root.tema === "naruto"
+    readonly property bool temaNebula: root.tema === "nebula"
     readonly property bool temaAntigravity: root.tema === "antigravity"
     readonly property string idioma: (root.pluginData && root.pluginData.idioma) || "pt"
     readonly property string modoPilula: (root.pluginData && root.pluginData.modoPilula) || "ambas"
-    readonly property bool mostrarTodosGrupos: !!(root.pluginData && root.pluginData.mostrarTodosGrupos)
     readonly property bool mostrarRestante: !!(root.pluginData && root.pluginData.mostrarRestante)
 
     function salvar(chave, valor) {
@@ -114,154 +147,190 @@ PluginComponent {
     // ------------------------------------------------------------- textos
 
     readonly property var t: root.idioma === "en" ? ({
-        header: root.temaNaruto ? "Chakra" : "Antigravity",
-        falha: root.temaNaruto ? "The seal broke — couldn't sense any chakra." : "Could not read usage data.",
-        semDados: root.temaNaruto ? "No chakra being spent right now." : "No usage data right now.",
-        renova: "Resets in ",
-        semUsoAtivo: "No active usage",
-        restante: " remaining",
-        usadoSufixo: " used",
-        sessao: root.temaNaruto ? "Chakra pool" : "Session",
+        header: "Antigravity",
+        abaVisao: "Overview",
+        abaRitmo: "Pace",
+        abaConsumo: "Usage",
+        falha: "Could not read Antigravity usage data.",
+        semDados: "No active quota data right now.",
+        sessaoCurto: "Session 5h",
+        semanalCurto: "Weekly 7d",
+        sessao: "Session",
         semanal: "Weekly",
-        emReserva: " in reserve",
-        duraAte: "lasts until reset",
-        estimativa: "Est. ",
-        cotasSessao: " session quotas left",
-        janelasAte: " windows until reset",
+        usadoCurto: "used",
+        restanteCurto: "left",
+        renovaCurto: "↻ ",
+        inativo: "Idle",
+        reservaCurto: " reserve",
+        duraAte: "ok until reset",
+        acabaEm: d => "hits cap in " + d,
+        duraRitmo: d => d + " at pace",
+        janelasInfo: (q, w) => "Est. " + q + " quotas · " + w + " windows left",
+        ritmoLabel: "Pace",
+        reservaLabel: "Reserve",
+        janelasLabel: "5h windows",
+        cotasLabel: "Est. quotas",
         hoje: "Today",
-        custo30d: "Cost 30 d",
-        tokensRecentes: "Recent tokens",
-        tokens30d: "Tokens 30 d",
-        modeloPrincipal: "Main model",
-        semModelo: "no usage yet",
-        aviso: "Estimated from local Antigravity logs at API rates; the plan you pay is fixed.",
-        agoraMesmo: "Updated just now",
-        haMin: n => "Updated " + n + " min ago",
-        haHoras: n => "Updated " + n + "h ago",
-        semResposta: a => "CLI unreachable · data from " + a,
+        custo30d: "30d Cost",
+        tokens5h: "Tokens 5h",
+        tokens30d: "30d",
+        modelosTitulo: "Model mix · 30d",
+        atividade30d: "30-day activity",
+        semModelos: "No local model activity yet.",
+        tokensCentro: "tokens",
+        diaSemUso: "No usage recorded on this day.",
+        aviso: "API-equivalent estimates from local Antigravity logs; subscription billing is fixed.",
+        agoraMesmo: "Synced just now",
+        haMin: n => "Synced " + n + " min ago",
+        haHoras: n => "Synced " + n + "h ago",
+        semResposta: a => "CLI unreachable · cached " + a,
         idadeAgora: "just now",
         idadeMin: n => n + " min ago",
         idadeHoras: n => n + "h ago",
-        usoDoPlano: "Plan usage",
         custo: "Cost",
-        token: "Token",
-        semSerie: "No history yet — the chart fills in as the widget runs.",
-        semCusto: "No usage recorded in this period.",
+        token: "Tokens",
+        semSerie: "Collecting pace samples — histogram fills as the widget runs.",
+        semCusto: "No usage recorded in the last 30 days.",
         usado: " used",
-        totalEst: "Est. total (last 30 days)",
-        menosDeUm: "less than 1m",
+        totalEst: "30-day API est.",
+        menosDeUm: "<1m",
         configuracoes: "Settings",
         atualizar: "Refresh",
         voltar: "Back",
-        login: "Open Antigravity login",
-        loginDesc: "Opens a terminal running 'agy' to authenticate with your Google account.",
-        loginToast: "Opening a terminal for Antigravity…",
+        login: "Sign in with agy",
+        loginDesc: "Opens a terminal running 'agy' to sign in with your Google account.",
+        loginToast: "Opening terminal for Antigravity…",
         loginPrompt: "Press Enter to close...",
         tema: "Theme",
-        temaPadrao: "Default",
-        temaKonoha: "Konoha",
         temaAntigravity: "Antigravity",
+        temaPadrao: "System",
+        temaNebula: "Nebula",
         idiomaLabel: "Language",
-        pilulaLabel: "Bar pill shows",
+        pilulaLabel: "Bar pill",
         pilulaAmbas: "Both",
-        pilula5h: "Session",
-        pilula7d: "Weekly",
-        pilulaMaior: "Highest",
-        gruposLabel: "Groups on panel",
-        gruposAtivos: "Active",
-        gruposTodos: "All",
-        modoLabel: "Percentages show",
+        pilula5h: "5h",
+        pilula7d: "7d",
+        pilulaMaior: "Peak",
+        modoLabel: "Ring readout",
         modoUsado: "Used",
         modoRestante: "Remaining",
-        duracaoCap: d => root.temaNaruto ? ("chakra runs out in " + d) : ("runs out in " + d),
-        duracaoRitmo: d => "lasts " + d + " at this pace"
+        eixoInicio: "-30d",
+        eixoMeio: "-15d",
+        eixoFim: "Today"
     }) : ({
-        header: root.temaNaruto ? "Chakra" : "Antigravity",
-        falha: root.temaNaruto ? "O selo caiu — não foi possível sentir o chakra." : "Não foi possível ler os dados de uso.",
-        semDados: root.temaNaruto ? "Nenhum chakra sendo gasto no momento." : "Sem dados de uso no momento.",
-        renova: "Renova em ",
-        semUsoAtivo: "Sem uso ativo",
-        restante: " restante",
-        usadoSufixo: " usado",
-        sessao: root.temaNaruto ? "Chakra" : "Sessão",
+        header: "Antigravity",
+        abaVisao: "Visão geral",
+        abaRitmo: "Ritmo",
+        abaConsumo: "Consumo",
+        falha: "Não foi possível ler os dados de uso do Antigravity.",
+        semDados: "Sem dados de cota disponíveis no momento.",
+        sessaoCurto: "Sessão 5h",
+        semanalCurto: "Semanal 7d",
+        sessao: "Sessão",
         semanal: "Semanal",
-        emReserva: " em reserva",
-        duraAte: "dura até a renovação",
-        estimativa: "Estimativa ",
-        cotasSessao: " cotas de sessão restantes",
-        janelasAte: " janelas até a renovação",
+        usadoCurto: "usado",
+        restanteCurto: "livre",
+        renovaCurto: "↻ ",
+        inativo: "Sem uso",
+        reservaCurto: " reserva",
+        duraAte: "folga até renovar",
+        acabaEm: d => "esgota em " + d,
+        duraRitmo: d => "dura " + d,
+        janelasInfo: (q, w) => "Est. " + q + " cotas · " + w + " janelas até renovar",
+        ritmoLabel: "Ritmo",
+        reservaLabel: "Reserva",
+        janelasLabel: "Janelas 5h",
+        cotasLabel: "Cotas est.",
         hoje: "Hoje",
-        custo30d: "Custo 30 d",
-        tokensRecentes: "Tokens recentes",
-        tokens30d: "Tokens 30 d",
-        modeloPrincipal: "Modelo principal",
-        semModelo: "sem uso ainda",
-        aviso: "Estimado dos logs locais do Antigravity a preço de API; o plano que você paga é fixo.",
-        agoraMesmo: "Atualizado agora mesmo",
-        haMin: n => "Atualizado há " + n + " min",
-        haHoras: n => "Atualizado há " + n + "h",
-        semResposta: a => "CLI sem resposta · dado de " + a,
+        custo30d: "30 dias",
+        tokens5h: "Tokens 5h",
+        tokens30d: "30d",
+        modelosTitulo: "Distribuição por modelo · 30d",
+        atividade30d: "Atividade nos últimos 30 dias",
+        semModelos: "Sem uso local registrado ainda.",
+        tokensCentro: "tokens",
+        diaSemUso: "Sem consumo registrado neste dia.",
+        aviso: "Estimativa local pelos transcripts do Antigravity a preço de API; seu plano é fixo.",
+        agoraMesmo: "Sincronizado agora",
+        haMin: n => "Sincronizado há " + n + " min",
+        haHoras: n => "Sincronizado há " + n + "h",
+        semResposta: a => "CLI sem resposta · cache de " + a,
         idadeAgora: "agora mesmo",
         idadeMin: n => n + " min atrás",
         idadeHoras: n => n + "h atrás",
-        usoDoPlano: "Uso do plano",
         custo: "Custo",
-        token: "Token",
-        semSerie: "Sem histórico ainda — o gráfico se preenche conforme o widget roda.",
-        semCusto: "Nenhum uso registrado no período.",
+        token: "Tokens",
+        semSerie: "Coletando amostras — o histograma preenche conforme o widget roda.",
+        semCusto: "Nenhum uso registrado nos últimos 30 dias.",
         usado: " usado",
-        totalEst: "Total est. (últimos 30 dias)",
-        menosDeUm: "menos de 1m",
+        totalEst: "Total est. (30 dias)",
+        menosDeUm: "<1m",
         configuracoes: "Configurações",
         atualizar: "Atualizar",
         voltar: "Voltar",
-        login: "Abrir login do Antigravity",
-        loginDesc: "Abre um terminal rodando 'agy' para autenticar com sua conta Google.",
+        login: "Autenticar com agy",
+        loginDesc: "Abre um terminal rodando 'agy' para entrar com sua conta Google.",
         loginToast: "Abrindo terminal para o Antigravity…",
         loginPrompt: "Pressione Enter para fechar...",
         tema: "Tema",
-        temaPadrao: "Padrão",
-        temaKonoha: "Konoha",
         temaAntigravity: "Antigravity",
+        temaPadrao: "Padrão",
+        temaNebula: "Nebula",
         idiomaLabel: "Idioma",
-        pilulaLabel: "Pílula da barra mostra",
+        pilulaLabel: "Pílula da barra",
         pilulaAmbas: "Ambas",
-        pilula5h: "Sessão",
-        pilula7d: "Semanal",
-        pilulaMaior: "Maior",
-        gruposLabel: "Grupos no painel",
-        gruposAtivos: "Ativos",
-        gruposTodos: "Todos",
-        modoLabel: "Percentuais mostram",
+        pilula5h: "5h",
+        pilula7d: "7d",
+        pilulaMaior: "Pico",
+        modoLabel: "Leitura dos anéis",
         modoUsado: "Usado",
-        modoRestante: "Restante",
-        duracaoCap: d => root.temaNaruto ? ("o chakra acaba em " + d) : ("acaba em " + d),
-        duracaoRitmo: d => "dura " + d + " nesse ritmo"
+        modoRestante: "Livre",
+        eixoInicio: "-30d",
+        eixoMeio: "-15d",
+        eixoFim: "Hoje"
     })
 
     readonly property var meses: root.idioma === "en"
         ? ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
         : ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"]
 
-    // ---------------------------------------------------------- formatacao
+    // ------------------------------------------------------------ paleta
 
     readonly property color corAcento: {
-        if (root.temaNaruto)
-            return "#ff7800";
+        if (root.temaNebula)
+            return "#a855f7";
         if (root.temaAntigravity)
-            return "#3387ff";
+            return "#3b82f6";
         return Theme.primary;
     }
 
-    readonly property color corTextoAcento: (root.temaNaruto || root.temaAntigravity) ? "#ffffff" : Theme.primaryText
+    readonly property color corSecundaria: {
+        if (root.temaNebula)
+            return "#ec4899";
+        if (root.temaAntigravity)
+            return "#06b6d4";
+        return Theme.success;
+    }
 
-    function corPara(pct) {
+    readonly property color corTextoAcento: (root.temaNebula || root.temaAntigravity) ? "#ffffff" : Theme.primaryText
+
+    readonly property var paletaDonut: [
+        root.corAcento,
+        root.corSecundaria,
+        root.temaNebula ? "#38bdf8" : "#8b5cf6",
+        "#10b981",
+        "#f59e0b"
+    ]
+
+    function corPara(pct, baseCor) {
         if (pct >= 90)
             return Theme.error;
-        if (pct >= 65)
-            return "#f2cc8f";
-        return root.corAcento;
+        if (pct >= 70)
+            return "#f59e0b";
+        return baseCor !== undefined ? baseCor : root.corAcento;
     }
+
+    // ---------------------------------------------------------- formatacao
 
     function agruparMilhares(s) {
         return s.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
@@ -288,7 +357,7 @@ PluginComponent {
         if (n >= 1e9)
             return (n / 1e9).toFixed(1) + "B";
         if (n >= 1e6)
-            return Math.round(n / 1e6) + "M";
+            return (n >= 1e7 ? Math.round(n / 1e6) : (n / 1e6).toFixed(1).replace(/\.0$/, "")) + "M";
         if (n >= 1e3)
             return Math.round(n / 1e3) + "K";
         return String(n);
@@ -296,7 +365,7 @@ PluginComponent {
 
     function formatarPct(v) {
         if (v === undefined || v === null)
-            return "";
+            return "0";
         const arredondado = Math.round(v);
         if (Math.abs(v - arredondado) < 0.05)
             return String(arredondado);
@@ -363,28 +432,10 @@ PluginComponent {
         return horasResto === 0 ? dias + "d" : dias + "d " + horasResto + "h";
     }
 
-    function rotuloLimite(l, forcarGrupo) {
-        if (!l)
-            return "";
-        const base = l.window === "5h" ? root.t.sessao : (l.window === "weekly" ? root.t.semanal : (l.kind || ""));
-        if (forcarGrupo || root.mostrarPrefixoGrupo || l.group === "third_party")
-            return (l.group_label || l.group_name || "") + " · " + base;
-        return base;
-    }
-
-    function rotuloChipLimite(l) {
-        if (!l)
-            return "";
-        const janela = l.window === "5h" ? "5h" : (l.window === "weekly" ? "7d" : (l.window || ""));
-        return (l.group_label || l.group_name || "") + " " + janela;
-    }
-
     function pctExibido(l) {
-        return root.mostrarRestante ? l.remaining_pct : l.utilization;
-    }
-
-    function sufixoModo() {
-        return root.mostrarRestante ? root.t.restante : root.t.usadoSufixo;
+        if (!l)
+            return 0;
+        return root.mostrarRestante ? (l.remaining_pct || 0) : (l.utilization || 0);
     }
 
     readonly property var horizonteDuracaoMin: ({
@@ -393,35 +444,84 @@ PluginComponent {
     })
 
     function duracaoExibivel(l) {
-        if (l.duration_minutes === undefined || l.duration_minutes === null)
+        if (!l || l.duration_minutes === undefined || l.duration_minutes === null)
             return false;
         const teto = root.horizonteDuracaoMin[l.window];
         return teto === undefined || l.duration_minutes <= teto;
     }
 
-    function subtituloLimite(l) {
-        const partes = [];
-        if (l.reserve_pct !== undefined && l.reserve_pct !== null)
-            partes.push(root.formatarPct(l.reserve_pct) + "%" + root.t.emReserva);
+    function statusAnel(l) {
+        if (!l || !l.is_active)
+            return root.t.inativo;
         if (l.limited_by === "cap")
-            partes.push(root.t.duracaoCap(root.formatarDuracao(l.duration_minutes)));
-        else if (l.limited_by === "reset" && root.duracaoExibivel(l))
-            partes.push(root.t.duracaoRitmo(root.formatarDuracao(l.duration_minutes)));
-        else if (l.resets_in)
-            partes.push(root.t.duraAte);
-        else if (!l.is_active)
-            partes.push(root.t.semUsoAtivo);
-        return partes.join("  ·  ");
+            return root.t.acabaEm(root.formatarDuracao(l.duration_minutes));
+        if (l.reserve_pct !== undefined && l.reserve_pct !== null && l.reserve_pct > 0)
+            return root.formatarPct(l.reserve_pct) + "%" + root.t.reservaCurto;
+        if (l.limited_by === "reset" && root.duracaoExibivel(l))
+            return root.t.duraRitmo(root.formatarDuracao(l.duration_minutes));
+        return root.t.duraAte;
     }
 
-    function detalheSemanal(l) {
-        const partes = [];
-        if (l.session_quotas_left !== undefined && l.session_quotas_left !== null)
-            partes.push(root.t.estimativa + root.formatarPct(l.session_quotas_left) + root.t.cotasSessao);
-        if (l.windows_until_reset !== undefined && l.windows_until_reset !== null)
-            partes.push(l.windows_until_reset + root.t.janelasAte);
-        return partes.join("  ·  ");
+    function rotuloChipLimite(l) {
+        if (!l)
+            return "";
+        const janela = l.window === "5h" ? "5h" : (l.window === "weekly" ? "7d" : (l.window || ""));
+        return (l.group_label || l.group_name || "") + " · " + janela;
     }
+
+    function segmentosDeModelos(lista) {
+        if (!lista || lista.length === 0)
+            return [];
+        const ordenado = lista.slice().sort((a, b) => (b.cost_usd || 0) - (a.cost_usd || 0));
+        let total = 0;
+        for (let i = 0; i < ordenado.length; i++)
+            total += (ordenado[i].cost_usd || 0) > 0 ? ordenado[i].cost_usd : (ordenado[i].tokens || 0);
+        if (total <= 0)
+            return [];
+
+        const topo = [];
+        let restoVal = 0;
+        let restoTok = 0;
+        let restoCusto = 0;
+        for (let i = 0; i < ordenado.length; i++) {
+            const m = ordenado[i];
+            const val = (m.cost_usd || 0) > 0 ? m.cost_usd : (m.tokens || 0);
+            if (i < 4) {
+                topo.push({
+                    nome: m.model || m.nome || "unknown",
+                    cost_usd: m.cost_usd || 0,
+                    tokens: m.tokens || 0,
+                    frac: val / total,
+                    pct: Math.round((val / total) * 100)
+                });
+            } else {
+                restoVal += val;
+                restoTok += m.tokens || 0;
+                restoCusto += m.cost_usd || 0;
+            }
+        }
+        if (restoVal > 0) {
+            topo.push({
+                nome: root.idioma === "en" ? "other" : "outros",
+                cost_usd: restoCusto,
+                tokens: restoTok,
+                frac: restoVal / total,
+                pct: Math.round((restoVal / total) * 100)
+            });
+        }
+        let cursor = -90;
+        const gap = topo.length > 1 ? 4 : 0;
+        for (let i = 0; i < topo.length; i++) {
+            const sweep = Math.max(2, topo[i].frac * 360 - gap);
+            topo[i].start = cursor;
+            topo[i].sweep = sweep;
+            topo[i].cor = root.paletaDonut[i % root.paletaDonut.length];
+            cursor += topo[i].frac * 360;
+        }
+        return topo;
+    }
+
+    readonly property var segmentos30d: root.segmentosDeModelos(root.modelos30d)
 
     readonly property string textoPill: {
         const s = root.limitePorKind("session");
@@ -437,19 +537,22 @@ PluginComponent {
             return maior;
         default:
             if (s && w)
-                return Math.round(root.pctExibido(s)) + "%/" + Math.round(root.pctExibido(w)) + "%";
+                return Math.round(root.pctExibido(s)) + "% · " + Math.round(root.pctExibido(w)) + "%";
             return maior;
         }
     }
 
-    // -------------------------------------------------------- componentes
+    // --------------------------------------------------- logos vetoriais
 
-    // Logos vetoriais em caixa 0..100: Antigravity, Konoha e medidor padrao.
     readonly property string logoAntigravity: "M5.68 92.03C4.44 91.54 4.00 90.98 4.00 89.85C4.00 88.36 4.81 87.01 7.38 84.29C12.77 78.59 16.40 71.76 20.22 60.22C21.42 56.58 22.26 53.72 26.22 39.69C28.56 31.43 30.67 25.41 32.74 21.09C36.39 13.47 40.72 9.21 46.23 7.83C47.54 7.50 48.19 7.43 50.09 7.43C55.05 7.43 58.34 8.86 61.94 12.60C63.85 14.58 65.42 16.91 67.07 20.20C69.46 24.93 71.50 30.71 74.28 40.57C75.17 43.73 76.51 48.48 77.26 51.11C80.93 64.13 84.23 72.29 88.27 78.44C89.75 80.71 90.87 82.10 93.10 84.49C95.27 86.79 96.00 88.07 96.00 89.54C96.00 90.30 95.92 90.55 95.58 90.96C94.37 92.40 91.73 92.57 89.19 91.38C86.09 89.91 80.97 85.40 77.54 81.11C75.53 78.58 72.90 74.55 69.96 69.48C64.23 59.60 61.61 56.53 57.12 54.46C54.87 53.42 53.64 53.20 50.16 53.20C46.91 53.20 46.27 53.29 44.13 54.08C41.28 55.12 38.86 56.97 36.51 59.90C34.84 61.98 33.77 63.64 30.67 68.92C27.63 74.10 24.94 78.29 23.22 80.50C18.84 86.13 12.91 91.08 9.43 92.00C8.39 92.28 6.35 92.29 5.68 92.03Z"
 
-    readonly property string logoKonoha: "M40.8 35.0L41.1 35.1L41.4 35.1L41.7 35.1L42.0 35.2L42.3 35.2L42.6 35.3L42.9 35.4L43.2 35.6L43.5 35.7L43.8 35.9L44.1 36.0L44.3 36.2L44.6 36.5L44.8 36.7L45.0 37.0L45.2 37.2L45.4 37.5L45.6 37.8L45.8 38.1L45.9 38.5L46.0 38.8L46.1 39.2L46.2 39.5L46.2 39.9L46.3 40.3L46.3 40.6L46.2 41.0L46.2 41.4L46.1 41.8L46.0 42.2L45.9 42.6L45.7 42.9L45.5 43.3L45.3 43.7L45.1 44.0L44.8 44.3L44.5 44.7L44.2 45.0L43.9 45.3L43.5 45.5L43.2 45.8L42.8 46.0L42.3 46.2L41.9 46.4L41.5 46.5L41.0 46.6L40.5 46.7L40.0 46.8L39.5 46.8L39.0 46.8L38.5 46.8L38.0 46.7L37.5 46.6L37.0 46.4L36.5 46.3L36.0 46.1L35.5 45.8L35.0 45.5L34.5 45.2L34.1 44.8L33.6 44.5L33.2 44.0L32.8 43.6L32.5 43.1L32.1 42.6L31.8 42.0L31.5 41.5L31.3 40.9L31.1 40.2L30.9 39.6L30.8 38.9L30.7 38.3L30.7 37.6L30.7 36.9L30.7 36.2L30.8 35.4L31.0 34.7L31.2 34.0L31.4 33.3L31.7 32.6L32.0 31.9L32.4 31.2L32.9 30.5L33.4 29.9L33.9 29.2L34.5 28.6L35.2 28.1L35.9 27.5L36.6 27.0L37.4 26.6L38.2 26.2L39.0 25.8L39.9 25.5L40.9 25.2L41.8 25.0L42.8 24.9L43.8 24.8L44.8 24.8L45.9 24.8L46.9 24.9L48.0 25.1L49.1 25.0L50.3 25.0L51.5 25.0L52.7 25.2L54.0 25.4L55.3 25.8L56.6 26.2L57.9 26.7L59.2 27.4L60.6 28.2L61.9 29.0L63.1 30.0L64.4 31.2L65.6 32.4L66.7 33.8L67.8 35.3L68.8 36.9L69.7 38.6L70.6 40.4L71.3 42.3L71.9 44.3L72.3 46.4L72.7 48.6L72.9 50.9L72.9 53.2L72.8 55.6L72.4 58.1L72.0 60.5L71.3 63.0L70.4 65.5L69.4 68.0L68.1 70.5L66.7 72.9L65.0 75.3L63.2 77.6L61.1 79.8L58.9 81.9L56.5 83.9L53.9 85.8L51.1 87.5L48.1 89.0L45.0 90.4L41.7 91.5L38.3 92.5L34.7 93.2L31.1 93.7L27.3 93.9L23.5 93.9L19.7 93.5L19.7 93.5L23.5 93.9L27.3 94.0L31.1 93.9L34.8 93.6L38.4 93.0L41.9 92.2L45.3 91.3L48.6 90.2L51.7 88.8L54.8 87.3L57.7 85.7L60.4 83.9L63.0 81.9L65.5 79.8L67.8 77.6L69.9 75.3L71.8 72.9L73.6 70.4L75.2 67.8L76.6 65.2L77.8 62.5L78.9 59.7L79.7 57.0L80.4 54.2L80.9 51.4L81.2 48.6L81.3 45.8L81.2 43.0L81.0 40.3L80.6 37.6L80.0 35.0L79.3 32.4L78.4 29.9L77.4 27.5L76.2 25.2L74.9 23.0L73.4 20.9L71.9 18.9L70.2 17.0L68.4 15.3L66.5 13.7L64.5 12.2L62.5 10.8L60.4 9.7L58.2 8.6L56.0 7.7L53.7 7.0L51.4 6.4L49.1 6.0L46.8 6.1L44.6 6.3L42.4 6.7L40.2 7.3L38.2 7.9L36.2 8.7L34.3 9.6L32.5 10.6L30.8 11.6L29.2 12.8L27.7 14.1L26.3 15.4L25.1 16.8L23.9 18.3L22.9 19.7L21.9 21.3L21.1 22.8L20.5 24.4L19.9 26.0L19.4 27.6L19.1 29.2L18.8 30.8L18.7 32.4L18.7 33.9L18.8 35.5L19.0 37.0L19.2 38.4L19.6 39.8L20.0 41.1L20.5 42.4L21.1 43.7L21.8 44.9L22.5 46.0L23.3 47.0L24.1 48.0L25.0 48.9L25.9 49.7L26.8 50.4L27.8 51.1L28.8 51.7L29.8 52.2L30.9 52.6L31.9 53.0L32.9 53.3L34.0 53.5L35.0 53.6L36.0 53.7L37.0 53.7L38.0 53.7L39.0 53.5L39.9 53.4L40.8 53.1L41.6 52.8L42.5 52.5L43.3 52.1L44.0 51.7L44.7 51.2L45.4 50.7L46.0 50.2L46.5 49.6L47.0 49.0L47.5 48.4L47.9 47.8L48.3 47.2L48.6 46.5L48.9 45.9L49.1 45.2L49.3 44.6L49.4 43.9L49.5 43.3L49.5 42.7L49.5 42.0L49.5 41.4L49.4 40.8L49.3 40.3L49.1 39.7L49.0 39.2L48.7 38.7L48.5 38.2L48.2 37.7L47.9 37.3L47.6 36.9L47.3 36.5L47.0 36.2L46.6 35.9L46.2 35.6L45.8 35.4L45.5 35.2L45.1 35.0L44.7 34.8L44.3 34.7L43.9 34.6L43.5 34.6L43.1 34.5L42.7 34.5L42.4 34.5L42.0 34.6L41.7 34.6L41.4 34.7L41.1 34.8L40.8 35.0Z"
+    // Estrela orbital de 4 pontas (tema Nebula)
+    readonly property string logoNebula: "M50 4C53 29 71 47 96 50C71 53 53 71 50 96C47 71 29 53 4 50C29 47 47 29 50 4Z"
 
-    readonly property string logoMedidor: "M18.2 81.8L15.9 79.4L13.9 76.8L12.0 74.1L10.3 71.2L8.9 68.2L7.6 65.2L6.6 62.0L5.9 58.8L5.3 55.5L5.1 52.2L5.0 48.9L5.2 45.6L5.7 42.3L6.3 39.1L7.3 35.9L8.4 32.8L9.8 29.8L11.4 26.9L13.2 24.1L15.2 21.5L17.4 19.0L19.8 16.7L22.3 14.5L25.0 12.6L27.8 10.8L30.8 9.3L33.8 8.0L36.9 6.9L40.1 6.1L43.4 5.5L46.7 5.1L50.0 5.0L53.3 5.1L56.6 5.5L59.9 6.1L63.1 6.9L66.2 8.0L69.2 9.3L72.2 10.8L75.0 12.6L77.7 14.5L80.2 16.7L82.6 19.0L84.8 21.5L86.8 24.1L88.6 26.9L90.2 29.8L91.6 32.8L92.7 35.9L93.7 39.1L94.3 42.3L94.8 45.6L95.0 48.9L94.9 52.2L94.7 55.5L94.1 58.8L93.4 62.0L92.4 65.2L91.1 68.2L89.7 71.2L88.0 74.1L86.1 76.8L84.1 79.4L81.8 81.8L74.8 74.8L76.6 72.9L78.2 70.9L79.7 68.8L81.0 66.5L82.1 64.2L83.0 61.8L83.8 59.4L84.4 56.8L84.8 54.3L85.1 51.7L85.1 49.1L84.9 46.6L84.6 44.0L84.0 41.5L83.3 39.0L82.4 36.6L81.4 34.2L80.1 32.0L78.7 29.8L77.1 27.7L75.4 25.8L73.6 24.0L71.6 22.3L69.5 20.8L67.3 19.5L65.0 18.3L62.6 17.3L60.2 16.4L57.7 15.8L55.2 15.3L52.6 15.0L50.0 14.9L47.4 15.0L44.8 15.3L42.3 15.8L39.8 16.4L37.4 17.3L35.0 18.3L32.7 19.5L30.5 20.8L28.4 22.3L26.4 24.0L24.6 25.8L22.9 27.7L21.3 29.8L19.9 32.0L18.6 34.2L17.6 36.6L16.7 39.0L16.0 41.5L15.4 44.0L15.1 46.6L14.9 49.1L14.9 51.7L15.2 54.3L15.6 56.8L16.2 59.4L17.0 61.8L17.9 64.2L19.0 66.5L20.3 68.8L21.8 70.9L23.4 72.9L25.2 74.8Z M66.1 24.6L56.2 56.5L41.5 47.2Z"
+    // Anel orbital com nucleo (tema Padrao)
+    readonly property string logoOrbita: "M50 8C73.2 8 92 26.8 92 50C92 73.2 73.2 92 50 92C26.8 92 8 73.2 8 50C8 26.8 26.8 8 50 8ZM50 20C33.4 20 20 33.4 20 50C20 66.6 33.4 80 50 80C66.6 80 80 66.6 80 50C80 33.4 66.6 20 50 20ZM50 36C57.7 36 64 42.3 64 50C64 57.7 57.7 64 50 64C42.3 64 36 57.7 36 50C36 42.3 42.3 36 50 36Z"
+
+    // -------------------------------------------------------- componentes
 
     component LogoVetor: Item {
         id: logoRoot
@@ -478,7 +581,7 @@ PluginComponent {
                 fillColor: logoRoot.corIcone
                 strokeWidth: 0
                 strokeColor: "transparent"
-                fillRule: ShapePath.WindingFill
+                fillRule: ShapePath.OddEvenFill
                 PathSvg {
                     path: logoRoot.caminho
                 }
@@ -488,11 +591,372 @@ PluginComponent {
 
     component IconeWidget: LogoVetor {
         caminho: {
-            if (root.temaNaruto)
-                return root.logoKonoha;
+            if (root.temaNebula)
+                return root.logoNebula;
             if (root.temaAntigravity)
                 return root.logoAntigravity;
-            return root.logoMedidor;
+            return root.logoOrbita;
+        }
+    }
+
+    // Mini anel de progresso para a pilula da barra do desktop.
+    component MiniAnel: Item {
+        id: miniRoot
+        property real fracao: 0
+        property color cor: Theme.primary
+        width: 18
+        height: 18
+
+        Shape {
+            anchors.fill: parent
+            antialiasing: true
+
+            ShapePath {
+                fillColor: "transparent"
+                strokeColor: Theme.withAlpha(miniRoot.cor, 0.25)
+                strokeWidth: 2.2
+                PathAngleArc {
+                    centerX: miniRoot.width / 2
+                    centerY: miniRoot.height / 2
+                    radiusX: miniRoot.width / 2 - 2
+                    radiusY: miniRoot.height / 2 - 2
+                    startAngle: 0
+                    sweepAngle: 360
+                }
+            }
+
+            ShapePath {
+                fillColor: "transparent"
+                strokeColor: miniRoot.cor
+                strokeWidth: 2.2
+                capStyle: ShapePath.RoundCap
+                PathAngleArc {
+                    centerX: miniRoot.width / 2
+                    centerY: miniRoot.height / 2
+                    radiusX: miniRoot.width / 2 - 2
+                    radiusY: miniRoot.height / 2 - 2
+                    startAngle: -90
+                    sweepAngle: Math.max(0, Math.min(miniRoot.fracao, 1)) * 360
+                }
+            }
+        }
+
+        IconeWidget {
+            anchors.centerIn: parent
+            width: 9
+            height: 9
+            corIcone: miniRoot.cor
+        }
+    }
+
+    // Grafico circular principal de uma janela de cota (5h ou semanal),
+    // com arco animado, marcador orbital de ritmo e resumo abaixo.
+    component AnelCota: Column {
+        id: anelRoot
+        property var limite: null
+        property string titulo: ""
+        property color corBase: root.corAcento
+        property real diametro: 112
+        property real espessura: 9
+        property bool compacto: false
+
+        readonly property var lim: anelRoot.limite || ({
+            kind: "",
+            window: "",
+            is_active: false,
+            utilization: 0,
+            remaining_pct: 100,
+            resets_in: "",
+            reserve_pct: null,
+            projected_pct: null,
+            duration_minutes: null,
+            limited_by: null
+        })
+
+        readonly property real pctValor: root.pctExibido(anelRoot.lim)
+        readonly property real fracao: Math.max(0, Math.min(anelRoot.pctValor / 100, 1))
+        readonly property color corAtiva: anelRoot.lim.is_active ? root.corPara(anelRoot.lim.utilization, anelRoot.corBase) : Theme.surfaceVariantText
+
+        readonly property real fracaoMarcador: {
+            const p = anelRoot.lim.projected_pct;
+            if (p === undefined || p === null || p <= 0 || !anelRoot.lim.is_active)
+                return -1;
+            const v = root.mostrarRestante ? p : (anelRoot.lim.utilization + p);
+            return Math.max(0, Math.min(v / 100, 0.995));
+        }
+
+        readonly property real raioArco: (anelRoot.diametro - anelRoot.espessura) / 2 - 3
+        readonly property real anguloMarcadorRad: (-90 + anelRoot.fracaoMarcador * 360) * Math.PI / 180
+
+        spacing: 6
+
+        Item {
+            width: anelRoot.diametro
+            height: anelRoot.diametro
+            anchors.horizontalCenter: parent.horizontalCenter
+
+            Shape {
+                anchors.fill: parent
+                antialiasing: true
+
+                // Halo orbital externo sutil
+                ShapePath {
+                    fillColor: "transparent"
+                    strokeColor: Theme.withAlpha(anelRoot.corAtiva, 0.14)
+                    strokeWidth: 1
+                    PathAngleArc {
+                        centerX: anelRoot.diametro / 2
+                        centerY: anelRoot.diametro / 2
+                        radiusX: anelRoot.diametro / 2 - 1
+                        radiusY: anelRoot.diametro / 2 - 1
+                        startAngle: 0
+                        sweepAngle: 360
+                    }
+                }
+
+                // Trilho circular de fundo
+                ShapePath {
+                    fillColor: "transparent"
+                    strokeColor: Theme.surfaceContainerHigh
+                    strokeWidth: anelRoot.espessura
+                    PathAngleArc {
+                        centerX: anelRoot.diametro / 2
+                        centerY: anelRoot.diametro / 2
+                        radiusX: anelRoot.raioArco
+                        radiusY: anelRoot.raioArco
+                        startAngle: 0
+                        sweepAngle: 360
+                    }
+                }
+
+                // Arco preenchido animado
+                ShapePath {
+                    fillColor: "transparent"
+                    strokeColor: anelRoot.corAtiva
+                    strokeWidth: anelRoot.espessura
+                    capStyle: ShapePath.RoundCap
+                    PathAngleArc {
+                        id: arcoPreenchido
+                        centerX: anelRoot.diametro / 2
+                        centerY: anelRoot.diametro / 2
+                        radiusX: anelRoot.raioArco
+                        radiusY: anelRoot.raioArco
+                        startAngle: -90
+                        sweepAngle: anelRoot.fracao > 0 ? Math.max(4, anelRoot.fracao * 360) : 0
+
+                        Behavior on sweepAngle {
+                            NumberAnimation {
+                                duration: 420
+                                easing.type: Easing.OutCubic
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Ponto orbital do marcador de ritmo na circunferencia
+            Rectangle {
+                visible: anelRoot.fracaoMarcador >= 0
+                width: 9
+                height: 9
+                radius: 4.5
+                x: anelRoot.diametro / 2 + Math.cos(anelRoot.anguloMarcadorRad) * anelRoot.raioArco - width / 2
+                y: anelRoot.diametro / 2 + Math.sin(anelRoot.anguloMarcadorRad) * anelRoot.raioArco - height / 2
+                color: anelRoot.lim.limited_by === "cap" ? Theme.error : Theme.success
+                border.width: 2
+                border.color: Theme.surfaceContainerLow
+            }
+
+            // Leitura central
+            Column {
+                anchors.centerIn: parent
+                spacing: 0
+
+                StyledText {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: root.formatarPct(anelRoot.pctValor) + "%"
+                    color: anelRoot.lim.is_active ? Theme.surfaceText : Theme.surfaceVariantText
+                    font.pixelSize: anelRoot.diametro >= 110 ? 22 : 18
+                    font.weight: Font.Bold
+                }
+
+                StyledText {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: root.mostrarRestante ? root.t.restanteCurto : root.t.usadoCurto
+                    color: Theme.surfaceVariantText
+                    font.pixelSize: 10
+                    opacity: 0.85
+                }
+            }
+        }
+
+        Column {
+            visible: !anelRoot.compacto
+            width: parent.width
+            spacing: 3
+
+            StyledText {
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                text: anelRoot.titulo
+                color: Theme.surfaceText
+                font.pixelSize: Theme.fontSizeMedium
+                font.weight: Font.DemiBold
+            }
+
+            Rectangle {
+                anchors.horizontalCenter: parent.horizontalCenter
+                height: 20
+                width: resetTxt.implicitWidth + 14
+                radius: height / 2
+                color: Theme.surfaceContainerHigh
+
+                StyledText {
+                    id: resetTxt
+                    anchors.centerIn: parent
+                    text: anelRoot.lim.resets_in ? (root.t.renovaCurto + anelRoot.lim.resets_in) : root.t.inativo
+                    color: Theme.surfaceVariantText
+                    font.pixelSize: 11
+                    font.weight: Font.Medium
+                }
+            }
+
+            StyledText {
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                elide: Text.ElideRight
+                text: root.statusAnel(anelRoot.lim)
+                color: anelRoot.lim.limited_by === "cap" ? Theme.error : Theme.surfaceVariantText
+                font.pixelSize: 11
+            }
+        }
+    }
+
+    // Grafico de rosca multi-segmento para distribuicao por modelo.
+    component DonutModelos: Item {
+        id: donutRoot
+        property var segmentos: []
+        property string centroValor: "0"
+        property string centroSub: root.t.tokensCentro
+        property real diametro: 88
+        property real espessura: 9
+
+        readonly property real raio: (donutRoot.diametro - donutRoot.espessura) / 2 - 2
+        width: diametro
+        height: diametro
+
+        Shape {
+            anchors.fill: parent
+            antialiasing: true
+
+            ShapePath {
+                fillColor: "transparent"
+                strokeColor: Theme.surfaceContainerHigh
+                strokeWidth: donutRoot.espessura
+                PathAngleArc {
+                    centerX: donutRoot.diametro / 2
+                    centerY: donutRoot.diametro / 2
+                    radiusX: donutRoot.raio
+                    radiusY: donutRoot.raio
+                    startAngle: 0
+                    sweepAngle: 360
+                }
+            }
+
+            ShapePath {
+                fillColor: "transparent"
+                strokeColor: donutRoot.segmentos.length > 0 ? donutRoot.segmentos[0].cor : "transparent"
+                strokeWidth: donutRoot.espessura
+                capStyle: ShapePath.FlatCap
+                PathAngleArc {
+                    centerX: donutRoot.diametro / 2
+                    centerY: donutRoot.diametro / 2
+                    radiusX: donutRoot.raio
+                    radiusY: donutRoot.raio
+                    startAngle: donutRoot.segmentos.length > 0 ? donutRoot.segmentos[0].start : 0
+                    sweepAngle: donutRoot.segmentos.length > 0 ? donutRoot.segmentos[0].sweep : 0
+                }
+            }
+
+            ShapePath {
+                fillColor: "transparent"
+                strokeColor: donutRoot.segmentos.length > 1 ? donutRoot.segmentos[1].cor : "transparent"
+                strokeWidth: donutRoot.espessura
+                capStyle: ShapePath.FlatCap
+                PathAngleArc {
+                    centerX: donutRoot.diametro / 2
+                    centerY: donutRoot.diametro / 2
+                    radiusX: donutRoot.raio
+                    radiusY: donutRoot.raio
+                    startAngle: donutRoot.segmentos.length > 1 ? donutRoot.segmentos[1].start : 0
+                    sweepAngle: donutRoot.segmentos.length > 1 ? donutRoot.segmentos[1].sweep : 0
+                }
+            }
+
+            ShapePath {
+                fillColor: "transparent"
+                strokeColor: donutRoot.segmentos.length > 2 ? donutRoot.segmentos[2].cor : "transparent"
+                strokeWidth: donutRoot.espessura
+                capStyle: ShapePath.FlatCap
+                PathAngleArc {
+                    centerX: donutRoot.diametro / 2
+                    centerY: donutRoot.diametro / 2
+                    radiusX: donutRoot.raio
+                    radiusY: donutRoot.raio
+                    startAngle: donutRoot.segmentos.length > 2 ? donutRoot.segmentos[2].start : 0
+                    sweepAngle: donutRoot.segmentos.length > 2 ? donutRoot.segmentos[2].sweep : 0
+                }
+            }
+
+            ShapePath {
+                fillColor: "transparent"
+                strokeColor: donutRoot.segmentos.length > 3 ? donutRoot.segmentos[3].cor : "transparent"
+                strokeWidth: donutRoot.espessura
+                capStyle: ShapePath.FlatCap
+                PathAngleArc {
+                    centerX: donutRoot.diametro / 2
+                    centerY: donutRoot.diametro / 2
+                    radiusX: donutRoot.raio
+                    radiusY: donutRoot.raio
+                    startAngle: donutRoot.segmentos.length > 3 ? donutRoot.segmentos[3].start : 0
+                    sweepAngle: donutRoot.segmentos.length > 3 ? donutRoot.segmentos[3].sweep : 0
+                }
+            }
+
+            ShapePath {
+                fillColor: "transparent"
+                strokeColor: donutRoot.segmentos.length > 4 ? donutRoot.segmentos[4].cor : "transparent"
+                strokeWidth: donutRoot.espessura
+                capStyle: ShapePath.FlatCap
+                PathAngleArc {
+                    centerX: donutRoot.diametro / 2
+                    centerY: donutRoot.diametro / 2
+                    radiusX: donutRoot.raio
+                    radiusY: donutRoot.raio
+                    startAngle: donutRoot.segmentos.length > 4 ? donutRoot.segmentos[4].start : 0
+                    sweepAngle: donutRoot.segmentos.length > 4 ? donutRoot.segmentos[4].sweep : 0
+                }
+            }
+        }
+
+        Column {
+            anchors.centerIn: parent
+            spacing: 0
+
+            StyledText {
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: donutRoot.centroValor
+                color: Theme.surfaceText
+                font.pixelSize: 14
+                font.weight: Font.Bold
+            }
+
+            StyledText {
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: donutRoot.centroSub
+                color: Theme.surfaceVariantText
+                font.pixelSize: 10
+            }
         }
     }
 
@@ -500,7 +964,7 @@ PluginComponent {
         readonly property real larguraUtil: width - leftPadding - rightPadding
         leftPadding: Theme.spacingS
         rightPadding: Theme.spacingS
-        spacing: Theme.spacingM
+        spacing: Theme.spacingS
     }
 
     component Cartao: Rectangle {
@@ -509,10 +973,10 @@ PluginComponent {
         readonly property real larguraUtil: width - Theme.spacingM * 2
 
         implicitHeight: interno.implicitHeight + Theme.spacingM * 2
-        radius: Theme.cornerRadius
+        radius: Theme.cornerRadius + 2
         color: Theme.surfaceContainerLow
         border.width: 1
-        border.color: Theme.withAlpha(Theme.outline, 0.18)
+        border.color: Theme.withAlpha(Theme.outline, 0.16)
 
         Column {
             id: interno
@@ -523,10 +987,85 @@ PluginComponent {
         }
     }
 
+    // Controle segmentado em pilula (para abas superiores e troca de grupo).
+    component Segmentado: Rectangle {
+        id: segRoot
+        property var opcoes: []      // [{ rotulo, valor, ponto }]
+        property var valorAtual: null
+        property real altura: 32
+        signal escolhido(var valor)
+
+        height: altura
+        radius: height / 2
+        color: Theme.surfaceContainerHigh
+        border.width: 1
+        border.color: Theme.withAlpha(Theme.outline, 0.16)
+
+        Row {
+            anchors.fill: parent
+            anchors.margins: 3
+            spacing: 2
+
+            Repeater {
+                model: segRoot.opcoes
+
+                delegate: Rectangle {
+                    id: segItem
+                    required property var modelData
+                    readonly property bool ativo: segRoot.valorAtual === modelData.valor
+
+                    width: (segRoot.width - 6 - 2 * Math.max(segRoot.opcoes.length - 1, 0)) / Math.max(segRoot.opcoes.length, 1)
+                    height: parent.height
+                    radius: height / 2
+                    color: segItem.ativo ? root.corAcento : (segArea.containsMouse ? Theme.surfaceContainerHighest : "transparent")
+
+                    Behavior on color {
+                        ColorAnimation {
+                            duration: 140
+                        }
+                    }
+
+                    Row {
+                        anchors.centerIn: parent
+                        spacing: 5
+
+                        Rectangle {
+                            visible: !!segItem.modelData.ponto
+                            width: 6
+                            height: 6
+                            radius: 3
+                            color: segItem.ativo ? root.corTextoAcento : root.corSecundaria
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+
+                        StyledText {
+                            text: segItem.modelData.rotulo
+                            color: segItem.ativo ? root.corTextoAcento : Theme.surfaceVariantText
+                            font.pixelSize: Theme.fontSizeSmall
+                            font.weight: segItem.ativo ? Font.DemiBold : Font.Medium
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+                    }
+
+                    MouseArea {
+                        id: segArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            if (!segItem.ativo)
+                                segRoot.escolhido(segItem.modelData.valor);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     component Chips: Column {
         id: chipsRoot
         property string rotulo: ""
-        property var opcoes: []      // [{ rotulo, valor }]
+        property var opcoes: []
         property var valorAtual: null
         signal escolhido(var valor)
 
@@ -552,12 +1091,12 @@ PluginComponent {
                     required property var modelData
                     readonly property bool ativo: chipsRoot.valorAtual === modelData.valor
 
-                    height: 32
+                    height: 30
                     width: chipTexto.implicitWidth + Theme.spacingM * 2
                     radius: height / 2
                     color: chipRoot.ativo ? root.corAcento : (chipArea.containsMouse ? Theme.surfaceContainerHighest : Theme.surfaceContainerHigh)
                     border.width: chipRoot.ativo ? 0 : 1
-                    border.color: Theme.withAlpha(Theme.outline, 0.4)
+                    border.color: Theme.withAlpha(Theme.outline, 0.35)
 
                     Behavior on color {
                         ColorAnimation {
@@ -589,160 +1128,11 @@ PluginComponent {
         }
     }
 
-    component BarraLimite: Column {
-        id: barraRoot
-        property var limite: null
-        property bool forcarGrupo: false
-
-        readonly property var lim: barraRoot.limite || ({
-            id: "",
-            kind: "",
-            window: "",
-            group: "",
-            group_label: "",
-            is_active: false,
-            utilization: 0,
-            remaining_pct: 100,
-            resets_in: "",
-            reserve_pct: null,
-            projected_pct: null,
-            limited_by: null,
-            session_quotas_left: null,
-            windows_until_reset: null,
-            series: []
-        })
-
-        readonly property real fracaoCheia: Math.max(0, Math.min(root.pctExibido(barraRoot.lim) / 100, 1))
-
-        readonly property real fracaoMarcador: {
-            const p = barraRoot.lim.projected_pct;
-            if (p === undefined || p === null || p <= 0)
-                return -1;
-            const v = root.mostrarRestante ? p : (barraRoot.lim.utilization + p);
-            return Math.max(0, Math.min(v / 100, 1));
-        }
-
-        spacing: 6
-
-        Item {
-            width: parent.width
-            height: 20
-
-            Row {
-                anchors.left: parent.left
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: 5
-
-                StyledText {
-                    text: root.rotuloLimite(barraRoot.lim, barraRoot.forcarGrupo)
-                    color: Theme.surfaceText
-                    font.pixelSize: Theme.fontSizeMedium
-                    font.weight: Font.DemiBold
-                    anchors.verticalCenter: parent.verticalCenter
-                }
-
-                StyledText {
-                    text: root.formatarPct(root.pctExibido(barraRoot.lim)) + "%"
-                    color: root.corPara(barraRoot.lim.utilization)
-                    font.pixelSize: Theme.fontSizeMedium
-                    font.weight: Font.Bold
-                    anchors.verticalCenter: parent.verticalCenter
-                }
-
-                StyledText {
-                    text: root.sufixoModo()
-                    color: Theme.surfaceVariantText
-                    font.pixelSize: Theme.fontSizeSmall
-                    anchors.verticalCenter: parent.verticalCenter
-                }
-            }
-
-            StyledText {
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                visible: !!barraRoot.lim.resets_in
-                text: root.t.renova + (barraRoot.lim.resets_in || "")
-                color: Theme.surfaceVariantText
-                font.pixelSize: Theme.fontSizeSmall
-            }
-        }
-
-        Rectangle {
-            id: trilho
-            width: parent.width
-            height: 9
-            radius: height / 2
-            color: Theme.surfaceContainerHigh
-
-            Rectangle {
-                width: trilho.width * barraRoot.fracaoCheia
-                height: trilho.height
-                radius: trilho.radius
-                color: root.corPara(barraRoot.lim.utilization)
-
-                Behavior on width {
-                    NumberAnimation {
-                        duration: 320
-                        easing.type: Easing.OutCubic
-                    }
-                }
-
-                Behavior on color {
-                    ColorAnimation {
-                        duration: 200
-                    }
-                }
-            }
-
-            Rectangle {
-                id: marcador
-                visible: barraRoot.fracaoMarcador >= 0
-                x: Math.min(trilho.width - width, Math.max(0, trilho.width * barraRoot.fracaoMarcador - width / 2))
-                width: 5
-                height: trilho.height
-                color: Theme.surfaceContainerHigh
-
-                Behavior on x {
-                    NumberAnimation {
-                        duration: 320
-                        easing.type: Easing.OutCubic
-                    }
-                }
-
-                Rectangle {
-                    anchors.centerIn: parent
-                    width: 2
-                    height: marcador.height
-                    radius: 1
-                    color: Theme.success
-                }
-            }
-        }
-
-        StyledText {
-            width: parent.width
-            visible: text.length > 0
-            text: root.subtituloLimite(barraRoot.lim)
-            color: barraRoot.lim.limited_by === "cap" ? Theme.error : Theme.surfaceVariantText
-            font.pixelSize: Theme.fontSizeSmall
-            wrapMode: Text.WordWrap
-        }
-
-        StyledText {
-            width: parent.width
-            visible: text.length > 0
-            text: root.detalheSemanal(barraRoot.lim)
-            color: Theme.surfaceVariantText
-            font.pixelSize: Theme.fontSizeSmall
-            opacity: 0.75
-            wrapMode: Text.WordWrap
-        }
-    }
-
+    // Grafico de barras esguias com linha de base (30 dias preenchidos ou histograma).
     component GraficoBarras: Item {
         id: graficoRoot
         property var valores: []
-        property color cor: Theme.primary
+        property color cor: root.corAcento
         property int selecionado: -1
         property bool interativo: true
         signal selecao(int indice)
@@ -754,12 +1144,12 @@ PluginComponent {
             return m;
         }
 
-        height: 68
+        height: 54
 
         Row {
             id: linhaBarras
             anchors.fill: parent
-            spacing: 2
+            spacing: 3
 
             Repeater {
                 model: graficoRoot.valores.length
@@ -770,22 +1160,37 @@ PluginComponent {
                     readonly property real valor: graficoRoot.valores[barraItem.index] || 0
                     readonly property bool ativo: graficoRoot.selecionado === barraItem.index
 
-                    width: Math.max(1, (graficoRoot.width - linhaBarras.spacing * Math.max(graficoRoot.valores.length - 1, 0)) / Math.max(graficoRoot.valores.length, 1))
+                    width: Math.max(2, (graficoRoot.width - linhaBarras.spacing * Math.max(graficoRoot.valores.length - 1, 0)) / Math.max(graficoRoot.valores.length, 1))
                     height: graficoRoot.height
 
                     Rectangle {
                         anchors.fill: parent
-                        radius: 3
+                        radius: 4
                         color: barraItem.ativo ? Theme.withAlpha(graficoRoot.cor, 0.16) : "transparent"
                     }
 
+                    // Ponto/traco sutil de base para dias sem uso (evita lacunas vazias)
                     Rectangle {
+                        visible: barraItem.valor <= 0
                         anchors.bottom: parent.bottom
-                        width: barraItem.width
-                        height: graficoRoot.maximo > 0 && barraItem.valor > 0 ? Math.max(2, barraItem.height * (barraItem.valor / graficoRoot.maximo)) : 0
-                        radius: width > 3 ? 2 : 1
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        width: Math.min(barraItem.width, 6)
+                        height: 3
+                        radius: 1.5
+                        color: Theme.surfaceContainerHighest
+                        opacity: 0.65
+                    }
+
+                    // Barra arredondada estilo capsula
+                    Rectangle {
+                        visible: barraItem.valor > 0
+                        anchors.bottom: parent.bottom
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        width: Math.min(barraItem.width, 10)
+                        height: graficoRoot.maximo > 0 ? Math.max(5, barraItem.height * (barraItem.valor / graficoRoot.maximo)) : 0
+                        radius: Math.min(width / 2, 4)
                         color: graficoRoot.cor
-                        opacity: graficoRoot.selecionado < 0 || barraItem.ativo ? 1 : 0.45
+                        opacity: graficoRoot.selecionado < 0 || barraItem.ativo ? 1 : 0.42
 
                         Behavior on opacity {
                             NumberAnimation {
@@ -807,81 +1212,53 @@ PluginComponent {
         }
     }
 
-    component Estatistica: Column {
-        id: estRoot
+    // Tile compacto de metrica
+    component TileKpi: Rectangle {
+        id: tileRoot
         property string rotulo: ""
         property string valor: ""
-        spacing: 2
+        property string detalhe: ""
+        property color corDetalhe: Theme.surfaceVariantText
 
-        StyledText {
-            text: estRoot.rotulo
-            color: Theme.surfaceVariantText
-            font.pixelSize: Theme.fontSizeSmall
-        }
-
-        StyledText {
-            text: estRoot.valor
-            color: Theme.surfaceText
-            font.pixelSize: Theme.fontSizeLarge + 1
-            font.weight: Font.Bold
-        }
-    }
-
-    component LinhaNav: Rectangle {
-        id: navRoot
-        property string rotulo: ""
-        property string icone: ""
-        signal acionado
-
-        height: 44
+        height: 74
         radius: Theme.cornerRadius
-        color: navArea.containsMouse ? Theme.surfaceContainerHigh : Theme.surfaceContainerLow
+        color: Theme.surfaceContainerLow
         border.width: 1
-        border.color: Theme.withAlpha(Theme.outline, 0.18)
+        border.color: Theme.withAlpha(Theme.outline, 0.16)
 
-        Behavior on color {
-            ColorAnimation {
-                duration: 120
-            }
-        }
-
-        Row {
+        Column {
             anchors.left: parent.left
-            anchors.leftMargin: Theme.spacingM
+            anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
-            spacing: Theme.spacingS
+            anchors.leftMargin: 10
+            anchors.rightMargin: 10
+            spacing: 2
 
-            DankIcon {
-                name: navRoot.icone
-                size: 18
-                color: root.corAcento
-                anchors.verticalCenter: parent.verticalCenter
+            StyledText {
+                width: parent.width
+                elide: Text.ElideRight
+                text: tileRoot.rotulo
+                color: Theme.surfaceVariantText
+                font.pixelSize: 11
             }
 
             StyledText {
-                text: navRoot.rotulo
+                width: parent.width
+                elide: Text.ElideRight
+                text: tileRoot.valor
                 color: Theme.surfaceText
-                font.pixelSize: Theme.fontSizeMedium
-                font.weight: Font.Medium
-                anchors.verticalCenter: parent.verticalCenter
+                font.pixelSize: Theme.fontSizeLarge
+                font.weight: Font.Bold
             }
-        }
 
-        DankIcon {
-            anchors.right: parent.right
-            anchors.rightMargin: Theme.spacingM
-            anchors.verticalCenter: parent.verticalCenter
-            name: "chevron_right"
-            size: 18
-            color: Theme.surfaceVariantText
-        }
-
-        MouseArea {
-            id: navArea
-            anchors.fill: parent
-            hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            onClicked: navRoot.acionado()
+            StyledText {
+                visible: tileRoot.detalhe.length > 0
+                width: parent.width
+                elide: Text.ElideRight
+                text: tileRoot.detalhe
+                color: tileRoot.corDetalhe
+                font.pixelSize: 10
+            }
         }
     }
 
@@ -928,16 +1305,15 @@ PluginComponent {
     }
 
     popoutWidth: 400
-    popoutHeight: 620
+    popoutHeight: 650
 
     horizontalBarPill: Component {
         Row {
-            spacing: Theme.spacingXS
+            spacing: 6
 
-            IconeWidget {
-                width: root.iconSize
-                height: root.iconSize
-                corIcone: root.loading ? Theme.surfaceText : root.corPrincipal
+            MiniAnel {
+                fracao: root.loading || root.failed ? 0 : (root.mostrarRestante ? (100 - root.pctPrincipal) / 100 : root.pctPrincipal / 100)
+                cor: root.loading ? Theme.surfaceText : root.corPrincipal
                 anchors.verticalCenter: parent.verticalCenter
             }
 
@@ -955,10 +1331,9 @@ PluginComponent {
         Column {
             spacing: Theme.spacingXS
 
-            IconeWidget {
-                width: root.iconSize
-                height: root.iconSize
-                corIcone: root.loading ? Theme.surfaceText : root.corPrincipal
+            MiniAnel {
+                fracao: root.loading || root.failed ? 0 : (root.mostrarRestante ? (100 - root.pctPrincipal) / 100 : root.pctPrincipal / 100)
+                cor: root.loading ? Theme.surfaceText : root.corPrincipal
                 anchors.horizontalCenter: parent.horizontalCenter
             }
 
@@ -982,11 +1357,27 @@ PluginComponent {
             property int pontoSelecionado: -1
 
             readonly property var diaAtual: {
-                const s = root.serieDiaria;
+                const s = root.linhaTempo30d;
                 if (s.length === 0)
                     return null;
                 const i = popout.diaSelecionado >= 0 && popout.diaSelecionado < s.length ? popout.diaSelecionado : s.length - 1;
                 return s[i];
+            }
+
+            readonly property var segmentosDiaAtual: {
+                const d = popout.diaAtual;
+                if (!d || !d.by_model)
+                    return [];
+                const lista = [];
+                for (const nome in d.by_model) {
+                    const m = d.by_model[nome];
+                    lista.push({
+                        model: nome,
+                        cost_usd: m.cost_usd || 0,
+                        tokens: m.tokens || 0
+                    });
+                }
+                return root.segmentosDeModelos(lista);
             }
 
             readonly property var opcoesPlano: {
@@ -999,8 +1390,8 @@ PluginComponent {
                     });
                 }
                 if (ops.length === 0) {
-                    ops.push({ rotulo: root.t.sessao, valor: "session" });
-                    ops.push({ rotulo: root.t.semanal, valor: "weekly_all" });
+                    ops.push({ rotulo: "Gemini · 5h", valor: "session" });
+                    ops.push({ rotulo: "Gemini · 7d", valor: "weekly_all" });
                 }
                 return ops;
             }
@@ -1016,18 +1407,7 @@ PluginComponent {
                 return s[i];
             }
 
-            headerText: {
-                switch (root.tela) {
-                case "config":
-                    return root.t.configuracoes;
-                case "plano":
-                    return root.t.usoDoPlano;
-                case "custo":
-                    return root.t.custo;
-                default:
-                    return root.t.header;
-                }
-            }
+            headerText: root.tela === "config" ? root.t.configuracoes : root.t.header
             showCloseButton: true
 
             headerActions: Component {
@@ -1035,11 +1415,11 @@ PluginComponent {
                     spacing: Theme.spacingXS
 
                     DankActionButton {
-                        iconName: root.tela === "principal" ? "settings" : "arrow_back"
+                        iconName: root.tela === "config" ? "arrow_back" : "settings"
                         buttonSize: 26
                         iconSize: 15
-                        tooltipText: root.tela === "principal" ? root.t.configuracoes : root.t.voltar
-                        onClicked: root.tela = root.tela === "principal" ? "config" : "principal"
+                        tooltipText: root.tela === "config" ? root.t.voltar : root.t.configuracoes
+                        onClicked: root.tela = root.tela === "config" ? "visao" : "config"
                     }
 
                     DankActionButton {
@@ -1052,39 +1432,46 @@ PluginComponent {
                 }
             }
 
-            // ------------------------------------------------ tela principal
-
+            // Faixa superior fixa (fora de config): conta compacta + abas segmentadas
             Tela {
-                id: telaPrincipal
+                id: topoComum
                 width: parent.width
-                visible: root.tela === "principal"
+                visible: root.tela !== "config"
 
                 Item {
-                    width: telaPrincipal.larguraUtil
-                    height: visible ? contaLinha.implicitHeight : 0
-                    visible: !!root.conta.email || !!root.stats.plan_label
+                    width: topoComum.larguraUtil
+                    height: 36
 
                     Row {
-                        id: contaLinha
-                        width: parent.width
+                        anchors.fill: parent
                         spacing: Theme.spacingS
 
-                        IconeWidget {
-                            width: 34
-                            height: 34
-                            corIcone: root.corAcento
+                        Rectangle {
+                            width: 32
+                            height: 32
+                            radius: 10
+                            color: Theme.withAlpha(root.corAcento, 0.14)
+                            border.width: 1
+                            border.color: Theme.withAlpha(root.corAcento, 0.28)
                             anchors.verticalCenter: parent.verticalCenter
+
+                            IconeWidget {
+                                anchors.centerIn: parent
+                                width: 18
+                                height: 18
+                                corIcone: root.corAcento
+                            }
                         }
 
                         Column {
-                            width: parent.width - 34 - chipPlano.width - Theme.spacingS * 2
+                            width: parent.width - 32 - chipPlano.width - Theme.spacingS * 2
                             spacing: 1
                             anchors.verticalCenter: parent.verticalCenter
 
                             StyledText {
                                 width: parent.width
                                 elide: Text.ElideMiddle
-                                text: root.conta.email || root.conta.display_name || "Antigravity"
+                                text: root.conta.email || "Antigravity"
                                 color: Theme.surfaceText
                                 font.pixelSize: Theme.fontSizeSmall
                                 font.weight: Font.Medium
@@ -1095,7 +1482,7 @@ PluginComponent {
                                 elide: Text.ElideRight
                                 text: root.textoFrescor()
                                 color: root.dadoStale ? Theme.warning : Theme.surfaceVariantText
-                                font.pixelSize: Theme.fontSizeSmall
+                                font.pixelSize: 11
                                 opacity: root.dadoStale ? 1 : 0.8
                             }
                         }
@@ -1103,10 +1490,12 @@ PluginComponent {
                         Rectangle {
                             id: chipPlano
                             visible: !!root.stats.plan_label
-                            width: visible ? planoTexto.implicitWidth + Theme.spacingM : 0
-                            height: 24
+                            width: visible ? planoTexto.implicitWidth + 16 : 0
+                            height: 22
                             radius: height / 2
                             color: Theme.withAlpha(root.corAcento, 0.16)
+                            border.width: 1
+                            border.color: Theme.withAlpha(root.corAcento, 0.3)
                             anchors.verticalCenter: parent.verticalCenter
 
                             StyledText {
@@ -1114,15 +1503,40 @@ PluginComponent {
                                 anchors.centerIn: parent
                                 text: root.stats.plan_label || ""
                                 color: root.corAcento
-                                font.pixelSize: Theme.fontSizeSmall
-                                font.weight: Font.DemiBold
+                                font.pixelSize: 11
+                                font.weight: Font.Bold
                             }
                         }
                     }
                 }
 
+                Segmentado {
+                    width: topoComum.larguraUtil
+                    valorAtual: root.tela
+                    opcoes: [
+                        { rotulo: root.t.abaVisao, valor: "visao" },
+                        { rotulo: root.t.abaRitmo, valor: "ritmo" },
+                        { rotulo: root.t.abaConsumo, valor: "consumo" }
+                    ]
+                    onEscolhido: valor => {
+                        if (valor === "ritmo")
+                            popout.pontoSelecionado = -1;
+                        if (valor === "consumo")
+                            popout.diaSelecionado = -1;
+                        root.tela = valor;
+                    }
+                }
+            }
+
+            // -------------------------------------------- aba 1: visao geral
+
+            Tela {
+                id: telaVisao
+                width: parent.width
+                visible: root.tela === "visao"
+
                 StyledText {
-                    width: telaPrincipal.larguraUtil
+                    width: telaVisao.larguraUtil
                     visible: root.failed
                     text: root.t.falha
                     color: Theme.error
@@ -1131,172 +1545,270 @@ PluginComponent {
                 }
 
                 StyledText {
-                    width: telaPrincipal.larguraUtil
-                    visible: !root.failed && root.barrasVisiveis.length === 0
+                    width: telaVisao.larguraUtil
+                    visible: !root.failed && root.barras.length === 0
                     text: root.stats.live_error || root.t.semDados
                     color: Theme.surfaceVariantText
                     font.pixelSize: Theme.fontSizeSmall
                     wrapMode: Text.WordWrap
                 }
 
+                // Cartao principal: seletor de grupo + dois graficos circulares lado a lado
                 Cartao {
-                    width: telaPrincipal.larguraUtil
-                    visible: !root.failed && root.barrasVisiveis.length > 0
+                    width: telaVisao.larguraUtil
+                    visible: !root.failed && root.barras.length > 0
                     espacamento: Theme.spacingM
 
-                    Repeater {
-                        model: root.barrasVisiveis
-
-                        delegate: BarraLimite {
-                            required property var modelData
-                            width: parent.width
-                            limite: modelData
-                        }
-                    }
-                }
-
-                Cartao {
-                    id: cartaoNumeros
-                    width: telaPrincipal.larguraUtil
-                    visible: root.serieDiaria.length > 0
-
-                    Grid {
+                    Segmentado {
                         width: parent.width
-                        columns: 2
-                        rowSpacing: Theme.spacingM
-                        columnSpacing: Theme.spacingS
+                        altura: 28
+                        valorAtual: root.grupoAtivo
+                        opcoes: [
+                            { rotulo: "Gemini", valor: "gemini", ponto: false },
+                            { rotulo: "Claude / GPT", valor: "third_party", ponto: root.temTerceirosAtivo }
+                        ]
+                        onEscolhido: valor => root.grupoAtivo = valor
+                    }
 
-                        Estatistica {
+                    Row {
+                        width: parent.width
+                        spacing: Theme.spacingS
+
+                        AnelCota {
                             width: (parent.width - Theme.spacingS) / 2
-                            rotulo: root.t.hoje
-                            valor: root.formatarUsd(root.stats.today_cost_usd)
+                            limite: root.limiteSessaoGrupo
+                            titulo: root.t.sessaoCurto
+                            corBase: root.corAcento
+                            diametro: 110
+                            espessura: 9
                         }
 
-                        Estatistica {
+                        AnelCota {
                             width: (parent.width - Theme.spacingS) / 2
-                            rotulo: root.t.custo30d
-                            valor: root.formatarUsd(root.stats.cost_30d_usd)
+                            limite: root.limiteSemanalGrupo
+                            titulo: root.t.semanalCurto
+                            corBase: root.corSecundaria
+                            diametro: 110
+                            espessura: 9
                         }
+                    }
 
-                        Estatistica {
-                            width: (parent.width - Theme.spacingS) / 2
-                            rotulo: root.t.tokensRecentes
-                            valor: root.formatarTokens(root.stats.recent_tokens)
-                        }
-
-                        Estatistica {
-                            width: (parent.width - Theme.spacingS) / 2
-                            rotulo: root.t.tokens30d
-                            valor: root.formatarTokens(root.stats.tokens_30d)
-                        }
+                    StyledText {
+                        width: parent.width
+                        horizontalAlignment: Text.AlignHCenter
+                        visible: !!root.limiteSemanalGrupo && root.limiteSemanalGrupo.windows_until_reset !== null && root.limiteSemanalGrupo.windows_until_reset !== undefined && root.limiteSemanalGrupo.session_quotas_left !== null && root.limiteSemanalGrupo.session_quotas_left !== undefined
+                        text: root.limiteSemanalGrupo ? root.t.janelasInfo(root.formatarPct(root.limiteSemanalGrupo.session_quotas_left), root.limiteSemanalGrupo.windows_until_reset) : ""
+                        color: Theme.surfaceVariantText
+                        font.pixelSize: 11
+                        opacity: 0.85
                     }
                 }
 
-                Cartao {
-                    width: telaPrincipal.larguraUtil
+                // Faixa Bento de 3 KPIs compactos
+                Row {
+                    width: telaVisao.larguraUtil
+                    spacing: Theme.spacingXS
                     visible: root.serieDiaria.length > 0
-                    espacamento: 4
+
+                    TileKpi {
+                        width: (parent.width - Theme.spacingXS * 2) / 3
+                        rotulo: root.t.hoje
+                        valor: root.formatarUsd(root.stats.today_cost_usd)
+                    }
+
+                    TileKpi {
+                        width: (parent.width - Theme.spacingXS * 2) / 3
+                        rotulo: root.t.custo30d
+                        valor: root.formatarUsd(root.stats.cost_30d_usd)
+                    }
+
+                    TileKpi {
+                        width: (parent.width - Theme.spacingXS * 2) / 3
+                        rotulo: root.t.tokens5h
+                        valor: root.formatarTokens(root.stats.recent_tokens)
+                        detalhe: root.t.tokens30d + ": " + root.formatarTokens(root.stats.tokens_30d)
+                    }
+                }
+
+                // Cartao de distribuicao por modelo (Donut circular) + linha do tempo 30d
+                Cartao {
+                    width: telaVisao.larguraUtil
+                    visible: root.serieDiaria.length > 0
+                    espacamento: Theme.spacingS
+
+                    StyledText {
+                        width: parent.width
+                        text: root.t.modelosTitulo
+                        color: Theme.surfaceVariantText
+                        font.pixelSize: 11
+                        font.weight: Font.Medium
+                    }
+
+                    Row {
+                        width: parent.width
+                        spacing: Theme.spacingM
+
+                        DonutModelos {
+                            diametro: 86
+                            espessura: 9
+                            segmentos: root.segmentos30d
+                            centroValor: root.formatarTokens(root.stats.tokens_30d)
+                            centroSub: root.t.tokensCentro
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+
+                        Column {
+                            width: parent.width - 86 - Theme.spacingM
+                            spacing: 6
+                            anchors.verticalCenter: parent.verticalCenter
+
+                            StyledText {
+                                visible: root.segmentos30d.length === 0
+                                width: parent.width
+                                text: root.t.semModelos
+                                color: Theme.surfaceVariantText
+                                font.pixelSize: Theme.fontSizeSmall
+                            }
+
+                            Repeater {
+                                model: root.segmentos30d
+
+                                delegate: Item {
+                                    id: legItem
+                                    required property var modelData
+                                    width: parent.width
+                                    height: 18
+
+                                    Rectangle {
+                                        id: bolinha
+                                        width: 8
+                                        height: 8
+                                        radius: 4
+                                        color: legItem.modelData.cor
+                                        anchors.left: parent.left
+                                        anchors.verticalCenter: parent.verticalCenter
+                                    }
+
+                                    StyledText {
+                                        anchors.left: bolinha.right
+                                        anchors.leftMargin: 6
+                                        anchors.right: pctLeg.left
+                                        anchors.rightMargin: 6
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        elide: Text.ElideRight
+                                        text: legItem.modelData.nome
+                                        color: Theme.surfaceText
+                                        font.pixelSize: 11
+                                        font.weight: Font.Medium
+                                    }
+
+                                    StyledText {
+                                        id: pctLeg
+                                        anchors.right: parent.right
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: legItem.modelData.pct + "%"
+                                        color: Theme.surfaceVariantText
+                                        font.pixelSize: 11
+                                        font.weight: Font.DemiBold
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        width: parent.width
+                        height: 1
+                        color: Theme.withAlpha(Theme.outline, 0.14)
+                    }
 
                     Item {
                         width: parent.width
-                        height: 16
+                        height: 15
 
                         StyledText {
                             anchors.left: parent.left
-                            text: root.t.custo30d
+                            text: root.t.atividade30d
                             color: Theme.surfaceVariantText
-                            font.pixelSize: Theme.fontSizeSmall
+                            font.pixelSize: 11
                         }
 
                         StyledText {
                             anchors.right: parent.right
                             text: {
                                 let m = 0;
-                                for (let i = 0; i < root.serieDiaria.length; i++)
-                                    m = Math.max(m, root.serieDiaria[i].cost_usd || 0);
+                                for (let i = 0; i < root.linhaTempo30d.length; i++)
+                                    m = Math.max(m, root.linhaTempo30d[i].cost_usd || 0);
                                 return root.formatarUsdCurto(m);
                             }
                             color: Theme.surfaceVariantText
-                            font.pixelSize: Theme.fontSizeSmall
+                            font.pixelSize: 11
                             font.weight: Font.Medium
                         }
                     }
 
                     GraficoBarras {
                         width: parent.width
+                        height: 44
                         interativo: false
                         cor: root.corAcento
                         valores: {
                             const v = [];
-                            for (let i = 0; i < root.serieDiaria.length; i++)
-                                v.push(root.serieDiaria[i].cost_usd || 0);
+                            for (let i = 0; i < root.linhaTempo30d.length; i++)
+                                v.push(root.linhaTempo30d[i].cost_usd || 0);
                             return v;
                         }
                     }
 
                     Item {
                         width: parent.width
-                        height: 18
+                        height: 13
 
                         StyledText {
                             anchors.left: parent.left
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: root.t.modeloPrincipal
+                            text: root.t.eixoInicio
                             color: Theme.surfaceVariantText
-                            font.pixelSize: Theme.fontSizeSmall
+                            font.pixelSize: 10
+                            opacity: 0.7
+                        }
+
+                        StyledText {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            text: root.t.eixoMeio
+                            color: Theme.surfaceVariantText
+                            font.pixelSize: 10
+                            opacity: 0.7
                         }
 
                         StyledText {
                             anchors.right: parent.right
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: root.stats.main_model || root.t.semModelo
-                            color: Theme.surfaceText
-                            font.pixelSize: Theme.fontSizeSmall
-                            font.weight: Font.Medium
-                            elide: Text.ElideRight
+                            text: root.t.eixoFim
+                            color: Theme.surfaceVariantText
+                            font.pixelSize: 10
+                            opacity: 0.7
                         }
                     }
                 }
 
-                LinhaNav {
-                    width: telaPrincipal.larguraUtil
-                    icone: "donut_small"
-                    rotulo: root.t.usoDoPlano
-                    onAcionado: {
-                        popout.pontoSelecionado = -1;
-                        root.tela = "plano";
-                    }
-                }
-
-                LinhaNav {
-                    width: telaPrincipal.larguraUtil
-                    icone: "payments"
-                    rotulo: root.t.custo
-                    onAcionado: {
-                        popout.diaSelecionado = -1;
-                        root.tela = "custo";
-                    }
-                }
-
                 StyledText {
-                    width: telaPrincipal.larguraUtil
+                    width: telaVisao.larguraUtil
                     text: root.t.aviso
                     color: Theme.surfaceVariantText
-                    font.pixelSize: Theme.fontSizeSmall
+                    font.pixelSize: 11
                     opacity: 0.65
                     wrapMode: Text.WordWrap
                 }
             }
 
-            // ------------------------------------------- tela: uso do plano
+            // ---------------------------------------------- aba 2: ritmo
 
             Tela {
-                id: telaPlano
+                id: telaRitmo
                 width: parent.width
-                visible: root.tela === "plano"
+                visible: root.tela === "ritmo"
 
                 Chips {
-                    width: telaPlano.larguraUtil
+                    width: telaRitmo.larguraUtil
                     valorAtual: popout.janelaPlano
                     opcoes: popout.opcoesPlano
                     onEscolhido: valor => {
@@ -1306,18 +1818,93 @@ PluginComponent {
                 }
 
                 Cartao {
-                    width: telaPlano.larguraUtil
+                    width: telaRitmo.larguraUtil
                     visible: !!popout.limitePlano
 
-                    BarraLimite {
+                    Row {
                         width: parent.width
-                        limite: popout.limitePlano
-                        forcarGrupo: true
+                        spacing: Theme.spacingM
+
+                        AnelCota {
+                            width: 118
+                            limite: popout.limitePlano
+                            corBase: (popout.limitePlano && popout.limitePlano.window === "weekly") ? root.corSecundaria : root.corAcento
+                            diametro: 114
+                            espessura: 10
+                            compacto: true
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+
+                        Column {
+                            width: parent.width - 118 - Theme.spacingM
+                            spacing: 6
+                            anchors.verticalCenter: parent.verticalCenter
+
+                            StyledText {
+                                width: parent.width
+                                text: popout.limitePlano ? root.rotuloChipLimite(popout.limitePlano) : ""
+                                color: Theme.surfaceText
+                                font.pixelSize: Theme.fontSizeMedium
+                                font.weight: Font.Bold
+                            }
+
+                            StyledText {
+                                width: parent.width
+                                text: popout.limitePlano && popout.limitePlano.resets_in ? (root.t.renovaCurto + popout.limitePlano.resets_in) : root.t.inativo
+                                color: Theme.surfaceVariantText
+                                font.pixelSize: Theme.fontSizeSmall
+                            }
+
+                            StyledText {
+                                width: parent.width
+                                text: root.statusAnel(popout.limitePlano)
+                                color: popout.limitePlano && popout.limitePlano.limited_by === "cap" ? Theme.error : root.corSecundaria
+                                font.pixelSize: Theme.fontSizeSmall
+                                font.weight: Font.Medium
+                            }
+
+                            Grid {
+                                width: parent.width
+                                columns: 2
+                                rowSpacing: 4
+                                columnSpacing: 8
+
+                                Column {
+                                    StyledText {
+                                        text: root.t.ritmoLabel
+                                        color: Theme.surfaceVariantText
+                                        font.pixelSize: 10
+                                    }
+                                    StyledText {
+                                        text: popout.limitePlano && popout.limitePlano.pace_pct_h !== null && popout.limitePlano.pace_pct_h !== undefined
+                                            ? (root.formatarPct(popout.limitePlano.pace_pct_h) + "%/h") : "—"
+                                        color: Theme.surfaceText
+                                        font.pixelSize: 12
+                                        font.weight: Font.DemiBold
+                                    }
+                                }
+
+                                Column {
+                                    StyledText {
+                                        text: root.t.reservaLabel
+                                        color: Theme.surfaceVariantText
+                                        font.pixelSize: 10
+                                    }
+                                    StyledText {
+                                        text: popout.limitePlano && popout.limitePlano.reserve_pct !== null && popout.limitePlano.reserve_pct !== undefined
+                                            ? (root.formatarPct(popout.limitePlano.reserve_pct) + "%") : "—"
+                                        color: Theme.surfaceText
+                                        font.pixelSize: 12
+                                        font.weight: Font.DemiBold
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
                 Cartao {
-                    width: telaPlano.larguraUtil
+                    width: telaRitmo.larguraUtil
                     espacamento: Theme.spacingS
 
                     StyledText {
@@ -1331,9 +1918,9 @@ PluginComponent {
 
                     GraficoBarras {
                         width: parent.width
-                        height: 100
+                        height: 96
                         visible: popout.seriePlano.length >= 2
-                        cor: root.corAcento
+                        cor: (popout.limitePlano && popout.limitePlano.window === "weekly") ? root.corSecundaria : root.corAcento
                         selecionado: popout.pontoSelecionado >= 0 ? popout.pontoSelecionado : popout.seriePlano.length - 1
                         valores: {
                             const v = [];
@@ -1369,31 +1956,26 @@ PluginComponent {
                 }
             }
 
-            // ------------------------------------------------ tela: custo
+            // -------------------------------------------- aba 3: consumo
 
             Tela {
-                id: telaCusto
+                id: telaConsumo
                 width: parent.width
-                visible: root.tela === "custo"
+                visible: root.tela === "consumo"
 
-                Chips {
-                    width: telaCusto.larguraUtil
+                Segmentado {
+                    width: telaConsumo.larguraUtil
+                    altura: 30
                     valorAtual: popout.modoCusto
                     opcoes: [
-                        {
-                            rotulo: root.t.token,
-                            valor: "token"
-                        },
-                        {
-                            rotulo: root.t.custo,
-                            valor: "custo"
-                        }
+                        { rotulo: root.t.custo, valor: "custo" },
+                        { rotulo: root.t.token, valor: "token" }
                     ]
                     onEscolhido: valor => popout.modoCusto = valor
                 }
 
                 StyledText {
-                    width: telaCusto.larguraUtil
+                    width: telaConsumo.larguraUtil
                     visible: root.serieDiaria.length === 0
                     text: root.t.semCusto
                     color: Theme.surfaceVariantText
@@ -1402,33 +1984,44 @@ PluginComponent {
                 }
 
                 Cartao {
-                    width: telaCusto.larguraUtil
+                    width: telaConsumo.larguraUtil
                     visible: root.serieDiaria.length > 0
                     espacamento: 4
 
-                    StyledText {
+                    Item {
                         width: parent.width
-                        horizontalAlignment: Text.AlignRight
-                        text: {
-                            let m = 0;
-                            for (let i = 0; i < root.serieDiaria.length; i++)
-                                m = Math.max(m, (popout.modoCusto === "token" ? root.serieDiaria[i].tokens : root.serieDiaria[i].cost_usd) || 0);
-                            return popout.modoCusto === "token" ? root.formatarTokens(m) : root.formatarUsdCurto(m);
+                        height: 16
+
+                        StyledText {
+                            anchors.left: parent.left
+                            text: root.t.atividade30d
+                            color: Theme.surfaceVariantText
+                            font.pixelSize: 11
                         }
-                        color: Theme.surfaceVariantText
-                        font.pixelSize: Theme.fontSizeSmall
-                        font.weight: Font.Medium
+
+                        StyledText {
+                            anchors.right: parent.right
+                            text: {
+                                let m = 0;
+                                for (let i = 0; i < root.linhaTempo30d.length; i++)
+                                    m = Math.max(m, (popout.modoCusto === "token" ? root.linhaTempo30d[i].tokens : root.linhaTempo30d[i].cost_usd) || 0);
+                                return popout.modoCusto === "token" ? root.formatarTokens(m) : root.formatarUsdCurto(m);
+                            }
+                            color: Theme.surfaceVariantText
+                            font.pixelSize: 11
+                            font.weight: Font.Medium
+                        }
                     }
 
                     GraficoBarras {
                         width: parent.width
-                        height: 100
-                        cor: root.corAcento
-                        selecionado: popout.diaSelecionado >= 0 ? popout.diaSelecionado : root.serieDiaria.length - 1
+                        height: 92
+                        cor: popout.modoCusto === "token" ? root.corSecundaria : root.corAcento
+                        selecionado: popout.diaSelecionado >= 0 ? popout.diaSelecionado : root.linhaTempo30d.length - 1
                         valores: {
                             const v = [];
-                            for (let i = 0; i < root.serieDiaria.length; i++)
-                                v.push((popout.modoCusto === "token" ? root.serieDiaria[i].tokens : root.serieDiaria[i].cost_usd) || 0);
+                            for (let i = 0; i < root.linhaTempo30d.length; i++)
+                                v.push((popout.modoCusto === "token" ? root.linhaTempo30d[i].tokens : root.linhaTempo30d[i].cost_usd) || 0);
                             return v;
                         }
                         onSelecao: indice => popout.diaSelecionado = indice
@@ -1436,8 +2029,8 @@ PluginComponent {
                 }
 
                 Cartao {
-                    width: telaCusto.larguraUtil
-                    visible: !!popout.diaAtual
+                    width: telaConsumo.larguraUtil
+                    visible: root.serieDiaria.length > 0 && !!popout.diaAtual
                     espacamento: Theme.spacingS
 
                     Item {
@@ -1462,56 +2055,70 @@ PluginComponent {
                         }
                     }
 
-                    Repeater {
-                        model: {
-                            const d = popout.diaAtual;
-                            if (!d || !d.by_model)
-                                return [];
-                            const lista = [];
-                            for (const nome in d.by_model) {
-                                const m = d.by_model[nome];
-                                lista.push({
-                                    nome: nome,
-                                    custo: m.cost_usd,
-                                    tokens: m.tokens
-                                });
-                            }
-                            lista.sort((a, b) => b.custo - a.custo);
-                            return lista;
+                    StyledText {
+                        visible: popout.segmentosDiaAtual.length === 0
+                        width: parent.width
+                        text: root.t.diaSemUso
+                        color: Theme.surfaceVariantText
+                        font.pixelSize: Theme.fontSizeSmall
+                    }
+
+                    Row {
+                        visible: popout.segmentosDiaAtual.length > 0
+                        width: parent.width
+                        spacing: Theme.spacingM
+
+                        DonutModelos {
+                            diametro: 78
+                            espessura: 8
+                            segmentos: popout.segmentosDiaAtual
+                            centroValor: popout.diaAtual ? root.formatarUsdCurto(popout.diaAtual.cost_usd) : "$0"
+                            centroSub: popout.diaAtual ? root.formatarTokens(popout.diaAtual.tokens) : "0"
+                            anchors.verticalCenter: parent.verticalCenter
                         }
 
-                        delegate: Item {
-                            id: linhaModelo
-                            required property var modelData
-                            width: parent.width
-                            height: 34
+                        Column {
+                            width: parent.width - 78 - Theme.spacingM
+                            spacing: 6
+                            anchors.verticalCenter: parent.verticalCenter
 
-                            Rectangle {
-                                id: tracoModelo
-                                width: 3
-                                height: 26
-                                radius: 1.5
-                                color: root.corAcento
-                                anchors.verticalCenter: parent.verticalCenter
-                            }
+                            Repeater {
+                                model: popout.segmentosDiaAtual
 
-                            Column {
-                                anchors.left: tracoModelo.right
-                                anchors.leftMargin: Theme.spacingS
-                                anchors.verticalCenter: parent.verticalCenter
-                                spacing: 1
+                                delegate: Column {
+                                    id: linhaModelo
+                                    required property var modelData
+                                    width: parent.width
+                                    spacing: 1
 
-                                StyledText {
-                                    text: linhaModelo.modelData.nome
-                                    color: Theme.surfaceText
-                                    font.pixelSize: Theme.fontSizeSmall
-                                    font.weight: Font.Medium
-                                }
+                                    Row {
+                                        width: parent.width
+                                        spacing: 6
 
-                                StyledText {
-                                    text: root.formatarUsd(linhaModelo.modelData.custo) + "  ·  " + root.formatarTokens(linhaModelo.modelData.tokens)
-                                    color: Theme.surfaceVariantText
-                                    font.pixelSize: Theme.fontSizeSmall
+                                        Rectangle {
+                                            width: 8
+                                            height: 8
+                                            radius: 4
+                                            color: linhaModelo.modelData.cor
+                                            anchors.verticalCenter: parent.verticalCenter
+                                        }
+
+                                        StyledText {
+                                            width: parent.width - 14
+                                            elide: Text.ElideRight
+                                            text: linhaModelo.modelData.nome
+                                            color: Theme.surfaceText
+                                            font.pixelSize: 11
+                                            font.weight: Font.Medium
+                                        }
+                                    }
+
+                                    StyledText {
+                                        x: 14
+                                        text: root.formatarUsd(linhaModelo.modelData.cost_usd) + " · " + root.formatarTokens(linhaModelo.modelData.tokens) + " (" + linhaModelo.modelData.pct + "%)"
+                                        color: Theme.surfaceVariantText
+                                        font.pixelSize: 10
+                                    }
                                 }
                             }
                         }
@@ -1519,8 +2126,9 @@ PluginComponent {
                 }
 
                 Item {
-                    width: telaCusto.larguraUtil
+                    width: telaConsumo.larguraUtil
                     height: 18
+                    visible: root.serieDiaria.length > 0
 
                     StyledText {
                         anchors.left: parent.left
@@ -1545,11 +2153,11 @@ PluginComponent {
                 id: telaConfig
                 width: parent.width
                 visible: root.tela === "config"
-                spacing: Theme.spacingL
+                spacing: Theme.spacingM
 
                 Rectangle {
                     width: telaConfig.larguraUtil
-                    height: 46
+                    height: 44
                     radius: Theme.cornerRadius
                     color: loginArea.containsMouse ? Theme.withAlpha(root.corAcento, 0.18) : Theme.surfaceContainerHigh
                     border.width: 1
@@ -1603,18 +2211,9 @@ PluginComponent {
                     rotulo: root.t.tema
                     valorAtual: root.tema
                     opcoes: [
-                        {
-                            rotulo: root.t.temaAntigravity,
-                            valor: "antigravity"
-                        },
-                        {
-                            rotulo: root.t.temaPadrao,
-                            valor: "default"
-                        },
-                        {
-                            rotulo: root.t.temaKonoha,
-                            valor: "naruto"
-                        }
+                        { rotulo: root.t.temaAntigravity, valor: "antigravity" },
+                        { rotulo: root.t.temaPadrao, valor: "default" },
+                        { rotulo: root.t.temaNebula, valor: "nebula" }
                     ]
                     onEscolhido: valor => root.salvar("tema", valor)
                 }
@@ -1624,14 +2223,8 @@ PluginComponent {
                     rotulo: root.t.modoLabel
                     valorAtual: root.mostrarRestante ? "restante" : "usado"
                     opcoes: [
-                        {
-                            rotulo: root.t.modoUsado,
-                            valor: "usado"
-                        },
-                        {
-                            rotulo: root.t.modoRestante,
-                            valor: "restante"
-                        }
+                        { rotulo: root.t.modoUsado, valor: "usado" },
+                        { rotulo: root.t.modoRestante, valor: "restante" }
                     ]
                     onEscolhido: valor => root.salvar("mostrarRestante", valor === "restante")
                 }
@@ -1641,41 +2234,12 @@ PluginComponent {
                     rotulo: root.t.pilulaLabel
                     valorAtual: root.modoPilula
                     opcoes: [
-                        {
-                            rotulo: root.t.pilulaAmbas,
-                            valor: "ambas"
-                        },
-                        {
-                            rotulo: root.t.pilula5h,
-                            valor: "5h"
-                        },
-                        {
-                            rotulo: root.t.pilula7d,
-                            valor: "7d"
-                        },
-                        {
-                            rotulo: root.t.pilulaMaior,
-                            valor: "maior"
-                        }
+                        { rotulo: root.t.pilulaAmbas, valor: "ambas" },
+                        { rotulo: root.t.pilula5h, valor: "5h" },
+                        { rotulo: root.t.pilula7d, valor: "7d" },
+                        { rotulo: root.t.pilulaMaior, valor: "maior" }
                     ]
                     onEscolhido: valor => root.salvar("modoPilula", valor)
-                }
-
-                Chips {
-                    width: telaConfig.larguraUtil
-                    rotulo: root.t.gruposLabel
-                    valorAtual: root.mostrarTodosGrupos ? "todos" : "ativos"
-                    opcoes: [
-                        {
-                            rotulo: root.t.gruposAtivos,
-                            valor: "ativos"
-                        },
-                        {
-                            rotulo: root.t.gruposTodos,
-                            valor: "todos"
-                        }
-                    ]
-                    onEscolhido: valor => root.salvar("mostrarTodosGrupos", valor === "todos")
                 }
 
                 Chips {
@@ -1683,14 +2247,8 @@ PluginComponent {
                     rotulo: root.t.idiomaLabel
                     valorAtual: root.idioma
                     opcoes: [
-                        {
-                            rotulo: "Português",
-                            valor: "pt"
-                        },
-                        {
-                            rotulo: "English",
-                            valor: "en"
-                        }
+                        { rotulo: "Português", valor: "pt" },
+                        { rotulo: "English", valor: "en" }
                     ]
                     onEscolhido: valor => root.salvar("idioma", valor)
                 }
