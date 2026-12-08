@@ -1,0 +1,2 @@
+# Sem dependencias externas para o exportador e o plugin do DankMaterialShell.
+# Requer apenas Python 3.10+ e a CLI `agy` autenticada.

@@ -1,0 +1,17 @@
+#!/usr/bin/python3
+"""Imprime as estatisticas de uso do Antigravity (AGY) em JSON, na saida padrao.
+
+Wrapper fino: a logica mora em antigravity_usage/core.py, que o app standalone
+importa direto. Este arquivo existe para o widget do DankMaterialShell e fica
+linkado em ~/.local/bin -- o realpath resolve o symlink de volta para a raiz
+do repositorio.
+"""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+
+from antigravity_usage.core import main
+
+if __name__ == "__main__":
+    main()
