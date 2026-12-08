@@ -883,12 +883,31 @@ def coletar(force=False):
     modelos.sort(key=lambda x: x["cost_usd"], reverse=True)
 
     custo_modelo_30d = defaultdict(float)
+    tokens_modelo_30d = defaultdict(int)
     for d in dias_30:
         for modelo, m in d["by_model"].items():
             custo_modelo_30d[modelo] += m["cost_usd"]
+            tokens_modelo_30d[modelo] += m["tokens"]
     modelo_principal = (
         max(custo_modelo_30d, key=custo_modelo_30d.get) if custo_modelo_30d else None
     )
+
+    modelos_30d = []
+    for nome_m, tok_m in tokens_modelo_30d.items():
+        if tok_m <= 0:
+            continue
+        custo_m = custo_modelo_30d[nome_m]
+        modelos_30d.append(
+            {
+                "model": nome_m,
+                "cost_usd": round(custo_m, 4),
+                "tokens": tok_m,
+                "share_pct": round((custo_m / custo_30d * 100.0), 1)
+                if custo_30d > 0
+                else round((tok_m / tokens_30d * 100.0), 1) if tokens_30d > 0 else 0.0,
+            }
+        )
+    modelos_30d.sort(key=lambda x: (x["cost_usd"], x["tokens"]), reverse=True)
 
     return {
         "generated_at": agora.isoformat(timespec="seconds"),
@@ -896,6 +915,7 @@ def coletar(force=False):
         "plan_label": config.plan_label,
         "limits": limites,
         "daily": dias_30,
+        "models_30d": modelos_30d,
         "cost_30d_usd": round(custo_30d, 2),
         "tokens_30d": tokens_30d,
         "today_cost_usd": round(dia_hoje["cost_usd"], 2) if dia_hoje else 0.0,
