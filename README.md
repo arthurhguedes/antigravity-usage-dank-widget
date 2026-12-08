@@ -14,13 +14,13 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/painel.png" width="380" alt="Painel principal do widget mostrando cotas de sessão (5h) e semanal, reserva, ritmo, custo e tokens dos últimos 30 dias.">
+  <img src="docs/assets/painel.png" width="380" alt="Painel principal do widget com anéis circulares de sessão (5h) e semanal, donut de modelos e atividade nos últimos 30 dias.">
 </p>
 
 Mostra em tempo real **quanto foi usado ou quanto resta de cada janela de limite** do Antigravity —
 a **sessão de 5 horas** e o **limite semanal** para **Gemini Models** e **Claude / GPT models** —
-junto do tempo até a renovação, reserva estimada, projeção no ritmo atual e o custo equivalente em
-USD a preço de API, por dia e por modelo.
+em **anéis circulares orbitais** com marcador de ritmo, reserva estimada, donut de distribuição por
+modelo e linha do tempo de 30 dias.
 
 Funciona em **duas formas com a mesma interface** (um único `AntigravityUsageWidget.qml` e o mesmo
 backend Python):
@@ -56,23 +56,24 @@ backend Python):
 <table>
 <tr>
 <td width="50%" valign="top" align="center">
-  <img src="docs/assets/tela-plano.png" width="340" alt="Tela Uso do plano com chips por grupo/janela e histograma de consumo.">
-  <br><b>Uso do plano</b>
+  <img src="docs/assets/tela-plano.png" width="340" alt="Aba Ritmo com anel detalhado, telemetria de ritmo/reserva e histograma de consumo.">
+  <br><b>Aba Ritmo</b>
 </td>
 <td width="50%" valign="top" align="center">
-  <img src="docs/assets/tela-custo.png" width="340" alt="Tela Custo com gráfico diário dos últimos 30 dias e detalhamento por modelo.">
-  <br><b>Custo e tokens</b>
+  <img src="docs/assets/tela-custo.png" width="340" alt="Aba Consumo com linha do tempo de 30 dias e donut de modelos do dia selecionado.">
+  <br><b>Aba Consumo</b>
 </td>
 </tr>
 <tr>
 <td valign="top">
-Seletor para todas as cotas reportadas pelo <code>agy usage</code> (<code>Gemini 5h</code>,
-<code>Gemini 7d</code>, <code>Claude / GPT 5h</code>, <code>Claude / GPT 7d</code>) com barra de
-ritmo e histograma de consumo por intervalo (5 min na sessão, 1 h na semanal).
+Seletor para todas as cotas reportadas pelo <code>agy usage</code> (<code>Gemini · 5h</code>,
+<code>Gemini · 7d</code>, <code>Claude / GPT · 5h</code>, <code>Claude / GPT · 7d</code>) com anel
+ampliado, taxa de consumo (<code>%/h</code>), reserva e histograma por intervalo.
 </td>
 <td valign="top">
-Gráfico interativo dos últimos 30 dias alternando entre <b>custo</b> e <b>tokens</b>, com a quebra
-por modelo do dia selecionado (incluindo <code>cache_read_tokens</code> a 0,1× o preço de input).
+Linha do tempo preenchida dos últimos 30 dias alternando entre <b>custo</b> e <b>tokens</b>, com
+donut circular e detalhamento por modelo do dia selecionado (incluindo
+<code>cache_read_tokens</code> a 0,1× o preço de input).
 </td>
 </tr>
 </table>
@@ -80,16 +81,17 @@ por modelo do dia selecionado (incluindo <code>cache_read_tokens</code> a 0,1× 
 ### Temas e configurações
 
 <p align="center">
-  <img src="docs/assets/temas.png" width="760" alt="Comparativo dos três temas: Antigravity, Padrão (matugen) e Konoha.">
+  <img src="docs/assets/temas.png" width="760" alt="Comparativo dos três temas: Antigravity, Padrão (matugen) e Nebula.">
 </p>
 
 <p align="center">
-  <img src="docs/assets/tela-config.png" width="340" alt="Tela de configurações do widget com login, tema, modo de exibição, pílula, grupos e idioma.">
+  <img src="docs/assets/tela-config.png" width="340" alt="Tela de configurações do widget com login, tema, leitura dos anéis, pílula e idioma.">
 </p>
 
-As três logos (**Antigravity**, **Medidor** do tema padrão e **Konoha**) são vetores (`QtQuick.Shapes`
-+ `PathSvg`) embutidos direto no `.qml` — escalam com nitidez em qualquer altura de barra ou DPI,
-sem arquivos de imagem externos.
+Os anéis circulares, o donut de modelos e as três logos (**Antigravity**, **Órbita** do tema padrão
+e **Nebula**) são vetores (`QtQuick.Shapes`) embutidos direto no `.qml` — escalam com nitidez em
+qualquer altura de barra ou DPI, sem imagens externas. Na barra do desktop, a pílula traz um
+**mini anel de progresso ao vivo** envolvendo a logo.
 
 ---
 
@@ -201,11 +203,10 @@ Clique no ícone de engrenagem no topo do painel para ajustar (todas as opções
 
 | Opção | Descrição |
 |---|---|
-| **Abrir login do Antigravity** | Abre um terminal rodando `agy` para autenticar ou trocar de conta Google. |
-| **Tema** | `Antigravity` (azul `#3387ff` + logo oficial), `Padrão` (segue a cor primária/matugen do DMS + logo de medidor) ou `Konoha` (`#ff7800` + selo da Vila da Folha). |
-| **Percentuais mostram** | Exibe o percentual **Usado** (padrão) ou **Restante** em todo o widget (painel, pílula e bandeja). A cor de alerta segue sempre o percentual gasto. |
-| **Pílula da barra mostra** | `Ambas` (sessão/semanal Gemini, ex.: `71%/34%`), só `Sessão`, só `Semanal`, ou a `Maior` entre todas as cotas. |
-| **Grupos no painel** | `Ativos` (mostra Gemini sempre e exibe `Claude / GPT` automaticamente quando houver consumo) ou `Todos` (exibe os dois grupos fixos). |
+| **Autenticar com agy** | Abre um terminal rodando `agy` para entrar ou trocar de conta Google. |
+| **Tema** | `Antigravity` (azul `#3b82f6` + ciano `#06b6d4`), `Padrão` (segue a paleta/matugen do DMS) ou `Nebula` (violeta `#a855f7` + magenta `#ec4899`). |
+| **Leitura dos anéis** | Exibe o percentual **Usado** (padrão) ou **Livre** nos anéis, pílula e bandeja. A cor de alerta segue sempre o percentual gasto. |
+| **Pílula da barra** | `Ambas` (sessão · semanal Gemini, ex.: `58% · 34%`), só `5h`, só `7d`, ou `Pico` (maior entre todas as cotas). |
 | **Idioma** | `Português` ou `English`. |
 
 ### Personalizar o badge do plano
@@ -246,15 +247,15 @@ com `--force`):
    - Calcula o custo equivalente de API por modelo e tipo de token (`input`, `output`, `thinking`,
      `cache_read` a 0,1× e `cache_creation` a 1,25×).
 
-### Marcador de ritmo e reserva
+### Marcador orbital de ritmo e reserva
 
-O traço verde na barra indica onde o consumo atual chega no momento da renovação, usando o ritmo
-recente (últimos ~45 min na janela de 5 h e ~24 h na semanal, caindo para a média da janela enquanto
-o histórico ainda está acumulando):
+O ponto verde sobre a circunferência de cada anel indica onde o consumo atual chega no momento da
+renovação, usando o ritmo recente (últimos ~45 min na janela de 5 h e ~24 h na semanal, caindo para
+a média da janela enquanto o histórico ainda acumula):
 
 - **Reserva**: parte da cota que, mantendo o ritmo atual, não será atingida antes da renovação.
-- **Cota acaba antes do reset**: destaque em vermelho (`acaba em Xm`).
-- **Renovação chega antes**: mostra quanto a cota duraria nesse ritmo (`dura Xh Ym nesse ritmo`).
+- **Cota esgota antes do reset**: ponto e aviso em vermelho (`esgota em Xm`).
+- **Renovação chega antes**: mostra a reserva ou duração estimada no ritmo atual.
 
 ---
 
@@ -308,6 +309,5 @@ QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_SCALE_FACTOR=2 python3 do
 
 MIT — veja [LICENSE](LICENSE).
 
-"Google", "Gemini" e "Antigravity" são marcas da Google LLC; "Claude" é marca da Anthropic PBC;
-"Naruto"/Konohagakure pertence à Shueisha e detentores. Este projeto é independente e não possui
-afiliação com nenhuma dessas marcas.
+"Google", "Gemini" e "Antigravity" são marcas da Google LLC; "Claude" é marca da Anthropic PBC.
+Este projeto é independente e não possui afiliação com nenhuma dessas marcas.

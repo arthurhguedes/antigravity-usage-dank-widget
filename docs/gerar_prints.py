@@ -93,6 +93,27 @@ def _dados_demo():
     custo_30d = round(sum(d["cost_usd"] for d in diario), 2)
     tokens_30d = sum(d["tokens"] for d in diario)
 
+    modelos_30d = [
+        {
+            "model": "gemini-4-neon-high",
+            "cost_usd": round(custo_30d * 0.72, 2),
+            "tokens": int(tokens_30d * 0.68),
+            "share_pct": 72.0,
+        },
+        {
+            "model": "gemini-4-carbon",
+            "cost_usd": round(custo_30d * 0.21, 2),
+            "tokens": int(tokens_30d * 0.25),
+            "share_pct": 21.0,
+        },
+        {
+            "model": "claude-sonnet-5-5",
+            "cost_usd": round(custo_30d * 0.07, 2),
+            "tokens": int(tokens_30d * 0.07),
+            "share_pct": 7.0,
+        },
+    ]
+
     return {
         "generated_at": "2026-12-08T18:00:00",
         "account": {"email": "dev@example.com"},
@@ -102,6 +123,7 @@ def _dados_demo():
         "recent_tokens": 14_800_000,
         "tokens_30d": tokens_30d,
         "main_model": "gemini-4-neon-high",
+        "models_30d": modelos_30d,
         "live_error": None,
         "live_stale": False,
         "live_age_seconds": 0,
@@ -113,12 +135,13 @@ def _dados_demo():
                 "group": "gemini",
                 "group_label": "Gemini",
                 "is_active": True,
-                "utilization": 71.0,
-                "remaining_pct": 29.0,
-                "resets_in": "48m",
-                "reserve_pct": 16.0,
-                "projected_pct": 13.0,
-                "duration_minutes": 107,
+                "utilization": 58.0,
+                "remaining_pct": 42.0,
+                "resets_in": "1h 24m",
+                "pace_pct_h": 16.4,
+                "reserve_pct": 19.0,
+                "projected_pct": 23.0,
+                "duration_minutes": 154,
                 "limited_by": "reset",
                 "session_quotas_left": None,
                 "windows_until_reset": None,
@@ -134,6 +157,7 @@ def _dados_demo():
                 "utilization": 34.0,
                 "remaining_pct": 66.0,
                 "resets_in": "5d 18h",
+                "pace_pct_h": 0.42,
                 "reserve_pct": 12.0,
                 "projected_pct": 54.0,
                 "duration_minutes": 9720,
@@ -230,37 +254,37 @@ def main():
         widget.setProperty("tick", datetime.now().timestamp() * 1000)
 
         # 1. Tela principal (tema Antigravity)
-        widget.setProperty("tela", "principal")
-        _esperar(app, 450)
+        widget.setProperty("tela", "visao")
+        _esperar(app, 550)
         h_principal = int(janela.property("alturaConteudo")) + 54
         _capturar(janela, SAIDA / "painel.png", altura=h_principal)
 
-        # 2. Tela de uso do plano
-        widget.setProperty("tela", "plano")
-        _esperar(app, 450)
+        # 2. Aba Ritmo
+        widget.setProperty("tela", "ritmo")
+        _esperar(app, 550)
         h_plano = int(janela.property("alturaConteudo")) + 54
         _capturar(janela, SAIDA / "tela-plano.png", altura=h_plano)
 
-        # 3. Tela de custo
-        widget.setProperty("tela", "custo")
-        _esperar(app, 450)
+        # 3. Aba Consumo
+        widget.setProperty("tela", "consumo")
+        _esperar(app, 550)
         h_custo = int(janela.property("alturaConteudo")) + 54
         _capturar(janela, SAIDA / "tela-custo.png", altura=h_custo)
 
         # 4. Tela de configuracoes
         widget.setProperty("tela", "config")
-        _esperar(app, 450)
+        _esperar(app, 550)
         h_config = int(janela.property("alturaConteudo")) + 54
         _capturar(janela, SAIDA / "tela-config.png", altura=h_config)
 
-        # 5. Comparativo dos 3 temas (topo do painel lado a lado)
-        widget.setProperty("tela", "principal")
+        # 5. Comparativo dos 3 temas (topo + aneis lado a lado)
+        widget.setProperty("tela", "visao")
         capturas_temas = []
-        for tema in ("antigravity", "default", "naruto"):
+        for tema in ("antigravity", "default", "nebula"):
             backend.savePluginData("antigravityUsage", "tema", tema)
-            _esperar(app, 450)
-            janela.resize(400, 395)
-            _esperar(app, 300)
+            _esperar(app, 550)
+            janela.resize(400, 445)
+            _esperar(app, 350)
             capturas_temas.append(janela.grabWindow())
 
         gap = 16
