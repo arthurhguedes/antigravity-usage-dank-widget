@@ -1,0 +1,62 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.12", "3.13"]
+        app: ["sim", "nao"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Bibliotecas nativas do Qt
+        if: matrix.app == 'sim'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libegl1 libgl1 libxkbcommon0 libdbus-1-3 libglib2.0-0 \
+            libfontconfig1 fonts-dejavu-core
+
+      - run: pip install -r requirements-dev.txt
+      - run: pip install -r requirements-app.txt
+        if: matrix.app == 'sim'
+
+      - name: Verificar import do Qt
+        if: matrix.app == 'sim'
+        run: python -c "from PySide6.QtWidgets import QApplication; print('Qt ok')"
+        env:
+          QT_QPA_PLATFORM: offscreen
+
+      - run: python -m pytest tests/ -v
+        env:
+          QT_QPA_PLATFORM: offscreen
+
+  multiplataforma:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-dev.txt -r requirements-app.txt
+      - name: Verificar import do Qt
+        run: python -c "from PySide6.QtWidgets import QApplication; print('Qt ok')"
+        env:
+          QT_QPA_PLATFORM: offscreen
+      - run: python -m pytest tests/ -v
+        env:
+          QT_QPA_PLATFORM: offscreen
