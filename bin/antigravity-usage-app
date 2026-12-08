@@ -1,0 +1,18 @@
+#!/usr/bin/python3
+"""Abre o app standalone (janela + bandeja). Linux, macOS e Windows."""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+
+try:
+    from antigravity_usage.app.host import main
+except ImportError as e:
+    sys.exit(
+        f"Falta uma dependencia do app standalone: {e}\n"
+        "Instale com:  python3 -m pip install --user PySide6\n"
+        "(o widget do DankMaterialShell e o antigravity-usage-json nao precisam dela.)"
+    )
+
+if __name__ == "__main__":
+    raise SystemExit(main())
